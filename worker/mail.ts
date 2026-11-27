@@ -104,7 +104,7 @@ export async function sendMailCode(env: MailEnv, license: string, raw: unknown, 
 	if (!email) return 'Ese correo no parece válido'
 	const r = await rowOf(env.DB, license)
 	if (r?.email === email) return 'Ese correo ya está verificado'
-	if (r?.sent_at && now - r.sent_at < CODE_GAP_MS) return 'Espera un minuto antes de pedir otro código'
+	if (r?.sent_at && now - r.sent_at < CODE_GAP_MS) return `Puedes pedir otro código en ${Math.ceil((r.sent_at + CODE_GAP_MS - now) / 1000)} s`
 	const codes = r?.day === cubaDate(now) ? r.codes : 0
 	if (codes >= MAIL_CODES_DAILY) return 'Hoy ya pediste muchos códigos: prueba mañana'
 	if (!(await spend(env.DB, license, now))) return 'Hoy ya se mandaron muchos correos a tu cuenta: prueba mañana'

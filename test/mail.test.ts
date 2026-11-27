@@ -48,7 +48,7 @@ test('correo: pide el código, lo verifica, manda avisos solo al verificado y lo
 	assert.equal(await sendMailCode(env, L, 'Ana@Gmail.com', T), null)
 	assert.equal(m.sent[0].to, 'ana@gmail.com')
 	assert.deepEqual(await mailState(env.DB, L, T + 59_500), { email: null, pending: 'an•••@gmail.com', retryIn: 1 })
-	assert.equal(await sendMailCode(env, L, 'ana@gmail.com', T + 1000), 'Espera un minuto antes de pedir otro código')
+	assert.equal(await sendMailCode(env, L, 'ana@gmail.com', T + 1000), 'Puedes pedir otro código en 59 s')
 	const code = codeOf(m.sent[0])
 	const wrong = code === '000000' ? '111111' : '000000'
 	assert.equal(await verifyMailCode(env, L, wrong, T + 5000), 'Código incorrecto. Te quedan 4 intentos')

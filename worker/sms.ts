@@ -48,14 +48,22 @@ interface Row {
 	sent_at: number | null
 	day: string | null
 	sent: number
+	wait_until: number | null
 }
-const rowOf = (db: D1, license: string) => db.prepare('SELECT phone, verified_at, pending, hash, sent_at, day, sent FROM pro_sms WHERE license = ?').bind(license).first<Row>()
+const rowOf = (db: D1, license: string) => db.prepare('SELECT phone, verified_at, pending, hash, sent_at, day, sent, wait_until FROM pro_sms WHERE license = ?').bind(license).first<Row>()
+
+// Segundos que faltan para poder pedir otro código: el minuto nuestro o lo que diga OTP Cuba, lo que sea más
+const waitOf = (r: Pick<Row, 'sent_at' | 'wait_until'>, now: number) => Math.max(0, Math.ceil((Math.max((r.sent_at ?? 0) + CODE_GAP_MS, r.wait_until ?? 0) - now) / 1000))
+const inWords = (s: number) => (s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`)
+// OTP Cuba no deja pedir otro mientras el anterior vale (lo mandamos con 10 min). Si dice cuánto falta, eso
+const CODE_LIFE_MS = 600_000
+export class WaitError extends Error {}
 
 // Lo que ve «Mi cuenta» (y en cuántos segundos puede pedir otro código): el número verificado (tapado) y si hay uno esperando su código
 export async function smsState(db: D1, license: string, now = Date.now()) {
 	// Sin la tabla (aún sin migrar) o si falla, como si no tuviera número
 	const r = await rowOf(db, license).catch(() => null)
-	return { phone: r?.phone ? maskPhone(r.phone) : null, pending: r?.pending ? maskPhone(r.pending) : null, retryIn: r?.sent_at ? Math.max(0, Math.ceil((r.sent_at + CODE_GAP_MS - now) / 1000)) : 0 }
+	return { phone: r?.phone ? maskPhone(r.phone) : null, pending: r?.pending ? maskPhone(r.pending) : null, retryIn: r ? waitOf(r, now) : 0 }
 }
 
 // Cuenta un SMS de hoy si queda tope (true) o dice que no (false)
@@ -91,23 +99,32 @@ export async function sendCode(env: SmsEnv, license: string, raw: unknown, now: 
 	if (!phone) return 'Pon un móvil cubano: +53 y 8 dígitos (por ejemplo +53 5123 4567)'
 	const r = await rowOf(env.DB, license)
 	if (r?.phone === phone) return 'Ese número ya está verificado'
-	if (r?.sent_at && now - r.sent_at < CODE_GAP_MS) return 'Espera un minuto antes de pedir otro código'
+	if (r && waitOf(r, now) > 0) return `Puedes pedir otro código en ${inWords(waitOf(r, now))}`
 	if (!(await spend(env.DB, license, now))) return 'Hoy ya se mandaron muchos SMS a tu cuenta: prueba mañana'
 	try {
-		const res = await otp(env, '/send', { phoneNumber: phone, expiresInSeconds: 600, digits: 6 }, fetcher)
+		const res = await otp(env, '/send', { phoneNumber: phone, expiresInSeconds: CODE_LIFE_MS / 1000, digits: 6 }, fetcher)
+		if (res.status === 429) {
+			// Cuánto hay que esperar: lo que diga OTP Cuba o, si no lo dice, hasta que venza el código anterior
+			const text = await res.text().catch(() => '')
+			const said = Number(res.headers.get('retry-after')) || Number(/"(?:retryAfter|retry_after|wait|seconds|remaining)"\s*:\s*(\d+)/.exec(text)?.[1]) || 0
+			const until = said ? now + said * 1000 : Math.max((r?.sent_at ?? now) + CODE_LIFE_MS, now + CODE_GAP_MS)
+			await env.DB.prepare('UPDATE pro_sms SET wait_until = ?, sent = MAX(sent - 1, 0) WHERE license = ?').bind(until, license).run()
+			console.error(`sms: OTP Cuba no dejó mandar otro código (429): ${text.slice(0, 200)}`)
+			throw new WaitError(`Ya te mandamos un código hace poco: úsalo o pide otro en ${inWords(Math.ceil((until - now) / 1000))}`)
+		}
 		await countNotify(env.DB, 'sms', 'code', res.ok, now)
 		if (!res.ok) {
 			const e = await errOf(res)
-			if (res.status === 429) return 'Ya te mandamos un código hace poco: úsalo o espera unos minutos'
 			if (res.status === 400) return 'Ese número no parece válido'
 			console.error(`sms: OTP Cuba respondió ${res.status} al mandar el código${e.error ? `: ${e.error}` : ''}`)
 			return 'No pudimos mandar el SMS ahora mismo. Prueba más tarde'
 		}
 		const j = (await res.json().catch(() => ({}))) as { hash?: unknown }
 		if (typeof j.hash !== 'string' || !j.hash) return 'No pudimos mandar el SMS ahora mismo. Prueba más tarde'
-		await env.DB.prepare('UPDATE pro_sms SET pending = ?, hash = ?, sent_at = ? WHERE license = ?').bind(phone, j.hash, now, license).run()
+		await env.DB.prepare('UPDATE pro_sms SET pending = ?, hash = ?, sent_at = ?, wait_until = NULL WHERE license = ?').bind(phone, j.hash, now, license).run()
 		return null
 	} catch (err) {
+		if (err instanceof WaitError) return err.message
 		console.error(`sms: ${(err as Error).message}`)
 		return 'No pudimos mandar el SMS ahora mismo. Prueba más tarde'
 	}

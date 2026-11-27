@@ -1193,7 +1193,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			} else if (route === 'POST /pro/sms/code') {
 				const err = await sendCode(smsEnv, license, b.phone, now, fetcher)
 				t.detail = err ? `Avisos por SMS: no se mandó el código (${err})` : 'Avisos por SMS: pidió el código'
-				if (err) return json(400, { error: err })
+				if (err) return json(/en \d+ (s|min)$/.test(err) ? 429 : 400, { error: err })
 			} else {
 				const err = await verifyCode(smsEnv, license, b.code, now, fetcher)
 				t.detail = err ? `Avisos por SMS: código no aceptado (${err})` : 'Avisos por SMS: verificó su número'
@@ -1217,7 +1217,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			} else if (route === 'POST /pro/mail/code') {
 				const err = await sendMailCode(mailEnv, license, b.email, now)
 				t.detail = err ? `Avisos por correo: no se mandó el código (${err})` : 'Avisos por correo: pidió el código'
-				if (err) return json(400, { error: err })
+				if (err) return json(/en \d+ (s|min)$/.test(err) ? 429 : 400, { error: err })
 			} else {
 				const err = await verifyMailCode(mailEnv, license, b.code, now)
 				t.detail = err ? `Avisos por correo: código no aceptado (${err})` : 'Avisos por correo: verificó su correo'

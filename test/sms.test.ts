@@ -62,7 +62,7 @@ test('sms: poner el número, verificarlo con el código y recibir avisos; quitar
 	// Sin verificar no le llegan avisos
 	assert.equal(await smsUser(e, 'qp:ana', 'hola', T, otp.fetcher), false)
 	// Otro código enseguida, no
-	assert.match((await sendCode(e, 'qp:ana', '+5351234567', T + 10_000, otp.fetcher))!, /Espera un minuto/)
+	assert.equal(await sendCode(e, 'qp:ana', '+5351234567', T + 10_000, otp.fetcher), 'Puedes pedir otro código en 50 s')
 	assert.equal(await verifyCode(e, 'qp:ana', '999999', T, otp.fetcher), 'Código incorrecto. Te quedan 4 intentos')
 	assert.equal(await verifyCode(e, 'qp:ana', '123456', T, otp.fetcher), null)
 	assert.deepEqual(otp.calls.at(-1)!.body, { hash: 'h-1', code: '123456' })
@@ -90,4 +90,26 @@ test('sms: tope de SMS por cuenta y día (códigos y avisos); al otro día vuelv
 	assert.equal(await smsUser({ DB: e.DB }, 'qp:ana', 'aviso', T, off.fetcher), false)
 	assert.match((await sendCode({ DB: e.DB } as SmsEnv, 'qp:ana', '51234567', T, off.fetcher))!, /no están disponibles/)
 	assert.equal(off.calls.length, 0)
+})
+
+test('sms: si OTP Cuba no deja mandar otro código todavía, el botón cuenta lo que falta (lo que diga OTP Cuba o hasta que venza el anterior)', async () => {
+	const e = env()
+	let deny: Response | null = null
+	const ok = fakeOtp()
+	const fetcher = (async (url: string, init: RequestInit) => deny ?? ok.fetcher(url, init)) as typeof fetch
+	assert.equal(await sendCode(e, 'qp:ana', '+5351234567', T, fetcher), null)
+	// Al minuto y medio, OTP Cuba dice que no (sin decir cuánto): hasta que venza el anterior, 10 min desde que se mandó
+	deny = new Response('{"error":"Too many"}', { status: 429 })
+	assert.equal(await sendCode(e, 'qp:ana', '+5351234567', T + 90_000, fetcher), 'Ya te mandamos un código hace poco: úsalo o pide otro en 9 min')
+	assert.equal((await smsState(e.DB, 'qp:ana', T + 90_000)).retryIn, 510)
+	// Mientras, ni se le pregunta a OTP Cuba
+	assert.equal(await sendCode(e, 'qp:ana', '+5351234567', T + 300_000, fetcher), 'Puedes pedir otro código en 5 min')
+	// Si dice cuánto (Retry-After), eso
+	deny = new Response('{}', { status: 429, headers: { 'Retry-After': '40' } })
+	assert.equal(await sendCode(e, 'qp:ana', '+5351234567', T + 600_000, fetcher), 'Ya te mandamos un código hace poco: úsalo o pide otro en 40 s')
+	assert.equal((await smsState(e.DB, 'qp:ana', T + 600_000)).retryIn, 40)
+	// Al pasar, sale y el tiempo vuelve a ser el minuto nuestro
+	deny = null
+	assert.equal(await sendCode(e, 'qp:ana', '+5351234567', T + 641_000, fetcher), null)
+	assert.equal((await smsState(e.DB, 'qp:ana', T + 641_000)).retryIn, 60)
 })

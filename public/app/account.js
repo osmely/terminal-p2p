@@ -258,6 +258,8 @@ async function acctAlerts(d) {
 		} catch (e) {
 			toast(e.message, true)
 			if (btn) btn.disabled = false
+			// Hay que esperar: se vuelve a pintar para que el botón cuente el tiempo
+			if (e.status === 429) acctAlerts()
 		}
 	}
 	// SMS y correo: pedir el código, verificarlo, quitarlo, cambiarlo
@@ -276,7 +278,7 @@ async function acctAlerts(d) {
 		const tick = () => {
 			if (!b.isConnected) return clearInterval(t)
 			b.disabled = left > 0
-			b.textContent = left > 0 ? tl('acct.resendIn', { s: left }) : label
+			b.textContent = left > 0 ? tl('acct.resendIn', { s: left < 60 ? `${left} s` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} min` }) : label
 			if (left-- <= 0) clearInterval(t)
 		}
 		const t = setInterval(tick, 1000)

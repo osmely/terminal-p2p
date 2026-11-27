@@ -900,7 +900,7 @@
 	'acct.copy': 'Copiar',
 	'acct.copied': 'Copiado',
 	'acct.offersNtfyOn': 'Te avisaremos de tus ofertas por ntfy',
-	'acct.resendIn': 'Pide otro en {s} s',
+	'acct.resendIn': 'Pide otro en {s}',
 	'acct.smsAddr': 'Tu móvil',
 	'acct.whatArrives': 'Qué te llega por aquí',
 	'acct.radarTg': 'Radar: las ofertas que encuentra y las que toma por ti',
