@@ -258,8 +258,8 @@ const clock12 = (ms: number) => inCuba(ms).toLocaleTimeString('es', { timeZone: 
 
 // El mismo aviso por SMS (sms.ts): corto y al grano (hay que pagar a tiempo). Sin hora, que lo mire en el terminal
 export function radarSms(h: RadarHit) {
-	if (h.side === 'sell') return 'TerminalP2P: Aviso de Radar, libera solo cuando veas el pago'
-	return h.payBy ? `TerminalP2P: Aviso de Radar, Paga antes de las ${clock12(h.payBy)}` : 'TerminalP2P: Aviso de Radar, Paga a tiempo en Mis operaciones'
+	if (h.side === 'sell') return 'TerminalP2P: Aviso de Radar, revisa el terminal ahora.'
+	return h.payBy ? `TerminalP2P: Aviso de Radar, Consulta antes de las ${clock12(h.payBy)}` : 'TerminalP2P: Aviso de Radar, Consulta a tiempo en Mis operaciones'
 }
 
 // El mismo aviso por correo (mail.ts): el asunto ya dice lo urgente; el cuerpo es el de Telegram

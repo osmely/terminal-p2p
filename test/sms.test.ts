@@ -47,7 +47,7 @@ test('sms: el número cubano se limpia, se tapa al enseñarlo y el texto va sin 
 	assert.equal(smsPlain('x'.repeat(300)).length, 160)
 	const text = radarSms({ kind: 'taken', offer: 'o', coin: 'ETECSA', side: 'buy', price: 264.83, usd: 18.88, peer: 'skymind', limit: 266, pay: 5000, payBy: T })
 	assert.ok(smsPlain(text).length <= 160, smsPlain(text))
-	assert.equal(text, 'TerminalP2P: Aviso de Radar, Paga antes de las 04:00 p. m.')
+	assert.equal(text, 'TerminalP2P: Aviso de Radar, Consulta antes de las 04:00 p. m.')
 })
 
 test('sms: poner el número, verificarlo con el código y recibir avisos; quitarlo', async () => {
