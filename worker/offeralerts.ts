@@ -10,6 +10,7 @@ import { autoPauseNote, type FeedEvent, type Trade } from './livebook.ts'
 import type { D1 } from './rates.ts'
 import { appUrl, tellUser, type BotEnv } from './userbot.ts'
 import { mailUser, type MailEnv } from './mail.ts'
+import { countNotify } from './notifystats.ts'
 
 const COIN = new Map(COINS.map((c) => [c.tick as string, c]))
 // Un evento más viejo que esto no avisa (tras un corte del feed llegarían de golpe cosas ya pasadas)
@@ -101,8 +102,8 @@ export const offerAlertsOn = async (db: D1, license: string) => (await offerChan
 // Lo manda por cada canal que tenga encendido. El asunto del correo es la primera línea del aviso
 export async function deliverNotice(env: BotEnv & Partial<Omit<MailEnv, 'DB'>> & { DB: D1 }, license: string, text: string, now: number, fetcher: typeof fetch = fetch) {
 	const ch = await offerChannels(env.DB, license)
-	if (ch.tg) await sendNotice(env, license, text, fetcher)
-	if (ch.mail) await mailUser(env, license, text.split('\n')[0].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&'), text, now, { text: 'Abrir mis operaciones', url: `${appUrl(env)}/#ops` })
+	if (ch.tg) await countNotify(env.DB, 'tg', 'offers', await sendNotice(env, license, text, fetcher), now)
+	if (ch.mail) await mailUser(env, license, text.split('\n')[0].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&'), text, now, { text: 'Abrir mis operaciones', url: `${appUrl(env)}/#ops` }, 'offers')
 }
 
 // channel: el que se enciende o apaga (los otros quedan como estaban). Sin ninguno encendido, se borra la fila

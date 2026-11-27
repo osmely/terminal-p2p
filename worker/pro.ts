@@ -25,6 +25,7 @@ import { cubaDate, liveDay, SLOT_MS, type LiveDay } from './livehistory.ts'
 import { addAlert, deleteAlert, latestRates, listAlerts, MAX_ALERTS, stockOf } from './ratealerts.ts'
 import { offerAlertsOn, offerChannels, setOfferAlerts } from './offeralerts.ts'
 import { removeSms, sendCode, smsOn, smsState, smsUser, verifyCode, type SmsEnv } from './sms.ts'
+import { countNotify } from './notifystats.ts'
 import { mailOn, mailState, mailUser, removeMail, sendMailCode, verifyMailCode, type MailBinding, type MailEnv } from './mail.ts'
 import { ACCESS_NAME, accessError, accessOf, activeBlocks, blockOf, isActive, liftBlock, setBlock, type AccessLevel, type Block } from './blocks.ts'
 import { BODY_MAX, ctaOf, hideMessages, isSegment, listInbox, markRead, retireMessage, SEGMENTS, segmentAccounts, sendInbox, sentMessages, TITLE_MAX, type InboxEnv } from './inbox.ts'
@@ -1256,6 +1257,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			}
 			// Por dónde lo quiere (las casillas del radar; los terminales viejos solo llaman con Telegram encendido)
 			const sent = b.tg !== false && (await tellUser(env, l.uuid, radarText(hit), radarButton(env, hit), fetcher))
+			if (b.tg !== false) await countNotify(db, 'tg', hit.kind === 'taken' ? 'radar' : 'found', sent, now)
 			// Lo que tomó, también por SMS si puso su teléfono (hay que pagar a tiempo)
 			const texted = hit.kind === 'taken' && b.sms !== false && (await smsUser({ ...env, DB: db } as SmsEnv, l.uuid, radarSms(hit), now, fetcher))
 			// Y por correo, si lo puso
@@ -1961,6 +1963,81 @@ async function incidentsPage(env: ProEnv, notice: string, now: number, url?: URL
 const writeTo = (u: string) => `<a class="btn ghost" href="/admin/pro?view=buzon&amp;to=${encodeURIComponent(u)}">Escribirle al buzón</a>`
 
 // El buzón del panel: escribir un mensaje y lo que se ha mandado (a cuántos, cuántos lo leyeron)
+// Avisos fuera del terminal: quién tiene cada canal y cuántos salen por día (pro_notify_stats)
+async function alertsPage(env: ProEnv, notice: string, now: number) {
+	const db = env.DB
+	const live = 'l.merged_into IS NULL AND l.revoked = 0 AND l.expires_at > ?'
+	const one = async (sql: string) => (await db.prepare(sql).bind(now).first<{ n: number }>().catch(() => null))?.n ?? 0
+	const [tg, sms, smsWait, mail, mailWait, offTg, offMail] = await Promise.all([
+		one(`SELECT COUNT(*) AS n FROM pro_telegram t JOIN pro_licenses l ON l.uuid = t.license WHERE ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_sms s JOIN pro_licenses l ON l.uuid = s.license WHERE s.phone IS NOT NULL AND ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_sms s JOIN pro_licenses l ON l.uuid = s.license WHERE s.phone IS NULL AND s.pending IS NOT NULL AND ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_mail m JOIN pro_licenses l ON l.uuid = m.license WHERE m.email IS NOT NULL AND ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_mail m JOIN pro_licenses l ON l.uuid = m.license WHERE m.email IS NULL AND m.pending IS NOT NULL AND ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_offer_alerts a JOIN pro_licenses l ON l.uuid = a.license WHERE a.tg = 1 AND ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_offer_alerts a JOIN pro_licenses l ON l.uuid = a.license WHERE a.mail = 1 AND ${live}`),
+	])
+	const since = cubaDate(now - 13 * DAY_MS)
+	const { results: stats } = await db
+		.prepare('SELECT day, channel, kind, ok, fail FROM pro_notify_stats WHERE day >= ? ORDER BY day DESC')
+		.bind(since)
+		.all<{ day: string; channel: string; kind: string; ok: number; fail: number }>()
+		.catch(() => ({ results: [] as { day: string; channel: string; kind: string; ok: number; fail: number }[] }))
+	const month = cubaMonth(now)
+	const { results: mrows } = await db
+		.prepare("SELECT channel, SUM(ok) AS ok, SUM(fail) AS fail FROM pro_notify_stats WHERE substr(day, 1, 7) = ? GROUP BY channel")
+		.bind(month)
+		.all<{ channel: string; ok: number; fail: number }>()
+		.catch(() => ({ results: [] as { channel: string; ok: number; fail: number }[] }))
+	const m = (c: string) => mrows.find((r) => r.channel === c) ?? { ok: 0, fail: 0 }
+	const card = (label: string, value: string, small = '') => `<div class="card"><span>${label}</span><b>${value}</b>${small ? `<small>${small}</small>` : ''}</div>`
+	const n = (x: number) => x.toLocaleString('en-US')
+	const cards = `<div class="cards">
+		${card('Telegram', n(tg), `cuentas con Pro conectadas · ${n(offTg)} con sus ofertas`)}
+		${card('SMS', n(sms), `números verificados${smsWait ? ` · ${n(smsWait)} esperando el código` : ''}`)}
+		${card('Correo', n(mail), `correos verificados${mailWait ? ` · ${n(mailWait)} esperando el código` : ''} · ${n(offMail)} con sus ofertas`)}
+		${card('Este mes', `${n(m('sms').ok)} SMS`, `≈ ${n(m('sms').ok * 6)} CUP · ${n(m('mail').ok)} correos de 3,000 incluidos`)}
+	</div>`
+	// Por día: cada canal con lo que salió de cada tipo (los fallos, en rojo)
+	const KINDS: [string, string][] = [['radar', 'Radar tomó'], ['found', 'Radar encontró'], ['offers', 'Tus ofertas'], ['token', 'Token caído'], ['code', 'Códigos'], ['verified', 'Verificados']]
+	const CHANNELS: [string, string][] = [['tg', 'Telegram'], ['sms', 'SMS'], ['mail', 'Correo']]
+	const days = [...new Set(stats.map((r) => r.day))]
+	const cell = (day: string, c: string, k: string) => {
+		const r = stats.find((x) => x.day === day && x.channel === c && x.kind === k)
+		if (!r) return '<td class="note">—</td>'
+		return `<td>${n(r.ok)}${r.fail ? ` <span class="ask">(${n(r.fail)} fallaron)</span>` : ''}</td>`
+	}
+	const used = CHANNELS.flatMap(([c, cn]) => KINDS.filter(([k]) => stats.some((r) => r.channel === c && r.kind === k)).map(([k, kn]) => [c, k, `${cn} · ${kn}`]))
+	const table = used.length
+		? `<div class="wrap"><table class="left"><thead><tr><th>Día</th>${used.map(([, , h]) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${days.map((d) => `<tr><td>${d}</td>${used.map(([c, k]) => cell(d, c, k)).join('')}</tr>`).join('')}</tbody></table></div>`
+		: '<p class="empty">Todavía no ha salido ningún aviso desde que se cuentan.</p>'
+	// Quién tiene qué
+	const { results: who } = await db
+		.prepare(
+			`SELECT l.username, l.expires_at, t.license IS NOT NULL AS tg, s.phone IS NOT NULL AS sms, s.verified_at AS sms_at, m.email IS NOT NULL AS mail, m.verified_at AS mail_at, a.tg AS off_tg, a.mail AS off_mail
+			   FROM pro_licenses l
+			   LEFT JOIN pro_telegram t ON t.license = l.uuid
+			   LEFT JOIN pro_sms s ON s.license = l.uuid AND s.phone IS NOT NULL
+			   LEFT JOIN pro_mail m ON m.license = l.uuid AND m.email IS NOT NULL
+			   LEFT JOIN pro_offer_alerts a ON a.license = l.uuid
+			  WHERE l.merged_into IS NULL AND (s.license IS NOT NULL OR m.license IS NOT NULL)
+			  ORDER BY MAX(COALESCE(s.verified_at, 0), COALESCE(m.verified_at, 0)) DESC LIMIT 200`,
+		)
+		.all<{ username: string; expires_at: number; tg: number; sms: number; sms_at: number | null; mail: number; mail_at: number | null; off_tg: number | null; off_mail: number | null }>()
+		.catch(() => ({ results: [] as never[] }))
+	const yes = (on: unknown, at?: number | null) => (on ? `✓${at ? ` <span class="note">${hDay(at)}</span>` : ''}` : '<span class="note">—</span>')
+	const whoRows = who
+		.map(
+			(r) =>
+				`<tr><td>${userLink(r.username)}${r.expires_at > now ? '' : ' <span class="note">sin Pro</span>'}</td><td>${yes(r.tg)}</td><td>${yes(r.sms, r.sms_at)}</td><td>${yes(r.mail, r.mail_at)}</td><td>${[r.off_tg ? 'Telegram' : '', r.off_mail ? 'correo' : ''].filter(Boolean).join(' y ') || '<span class="note">—</span>'}</td></tr>`,
+		)
+		.join('')
+	const body = `${notice}${cards}
+		${panel('Avisos que salieron', table, { flush: true, sub: 'Últimos 14 días, hora de Cuba', foot: '«Radar tomó»: lo que el radar compró solo (hay que pagar). «Radar encontró»: ofertas que cumplen una regla, sin tomarlas (solo por Telegram). «Token caído»: el radar en el servidor perdió la conexión con QvaPay. Los SMS cuestan ~6 CUP cada uno, también los fallidos.' })}
+		${panel('Cuentas con SMS o correo', `<div class="wrap"><table class="left"><thead><tr><th>Usuario</th><th>Telegram</th><th>SMS</th><th>Correo</th><th>Tus ofertas por</th></tr></thead><tbody>${whoRows || '<tr><td colspan="5" class="empty">Nadie ha puesto su móvil ni su correo todavía.</td></tr>'}</tbody></table></div>`, { flush: true, sub: 'La fecha es cuándo lo verificó' })}`
+	return proPage(env, 'pro-avisos', 'Avisos', body)
+}
+
 async function inboxPage(env: ProEnv, notice: string, now: number, url?: URL) {
 	const to = (url?.searchParams.get('to') ?? '').replace(/^@/, '')
 	const sizes = await Promise.all((Object.keys(SEGMENTS) as (keyof typeof SEGMENTS)[]).map(async (k) => [k, (await segmentAccounts(env.DB, k, now)).length] as const))
@@ -2319,6 +2396,7 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 	if (view === 'envivo') return livePage(env, flash, now, url)
 	if (view === 'incidencias') return incidentsPage(env, flash, now, url)
 	if (view === 'buzon') return inboxPage(env, flash, now, url)
+	if (view === 'avisos') return alertsPage(env, flash, now)
 	if (q) return searchPage(env, flash, now, q, url)
 	return homePage(env, flash, now)
 }

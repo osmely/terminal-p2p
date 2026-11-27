@@ -3,6 +3,7 @@
 // cuenta y día para que nadie lo use para mandar correos a otros
 import { cubaDate } from './livehistory.ts'
 import type { D1 } from './rates.ts'
+import { countNotify, type NotifyKind } from './notifystats.ts'
 
 export interface MailBinding {
 	send(m: { to: string; from: { email: string; name: string }; subject: string; text: string; html: string }): Promise<{ messageId?: string }>
@@ -117,9 +118,11 @@ export async function sendMailCode(env: MailEnv, license: string, raw: unknown, 
 			page(`<p>Tu código para recibir los avisos del Terminal P2P en este correo:</p><p style="font-size:28px;font-weight:700;letter-spacing:4px;margin:12px 0">${code}</p><p style="color:#555">Vale 15 minutos. Si no lo pediste, ignora este correo.</p>`),
 		)
 	} catch (err) {
+		await countNotify(env.DB, 'mail', 'code', false, now)
 		console.error(`correo: no se mandó el código: ${(err as { code?: string }).code ?? ''} ${(err as Error).message}`)
 		return 'No pudimos mandar el correo ahora mismo. Prueba más tarde'
 	}
+	await countNotify(env.DB, 'mail', 'code', true, now)
 	await env.DB.prepare('UPDATE pro_mail SET pending = ?, hash = ?, tries = 0, sent_at = ?, codes = ? WHERE license = ?').bind(email, await codeHash(license, email, code), now, codes + 1, license).run()
 	return null
 }
@@ -138,13 +141,14 @@ export async function verifyMailCode(env: MailEnv, license: string, raw: unknown
 		return left > 0 ? `Código incorrecto. Te quedan ${left} ${left === 1 ? 'intento' : 'intentos'}` : 'Ese código ya no vale: pide otro'
 	}
 	await env.DB.prepare('UPDATE pro_mail SET email = pending, verified_at = ?, pending = NULL, hash = NULL, tries = 0 WHERE license = ?').bind(now, license).run()
+	await countNotify(env.DB, 'mail', 'verified', true, now)
 	return null
 }
 
 export const removeMail = (db: D1, license: string) => db.prepare('DELETE FROM pro_mail WHERE license = ?').bind(license).run()
 
 // Un aviso al correo verificado de la cuenta (si tiene y queda tope hoy). body: texto como los de Telegram (<b> y \n)
-export async function mailUser(env: Partial<MailEnv> & { DB: D1 }, license: string, subject: string, body: string, now: number, link?: { text: string; url: string }): Promise<boolean> {
+export async function mailUser(env: Partial<MailEnv> & { DB: D1 }, license: string, subject: string, body: string, now: number, link?: { text: string; url: string }, kind: NotifyKind = 'radar'): Promise<boolean> {
 	if (!mailOn(env)) return false
 	try {
 		const r = await rowOf(env.DB, license)
@@ -152,8 +156,10 @@ export async function mailUser(env: Partial<MailEnv> & { DB: D1 }, license: stri
 		if (!(await spend(env.DB, license, now))) return false
 		const b = fromTelegram(body)
 		await deliver(env as MailEnv, r.email, subject, `${b.text}${link ? `\n\n${link.text}: ${link.url}` : ''}`, page(b.html, link))
+		await countNotify(env.DB, 'mail', kind, true, now)
 		return true
 	} catch (err) {
+		await countNotify(env.DB, 'mail', kind, false, now)
 		console.error(`correo: no se mandó un aviso: ${(err as { code?: string }).code ?? ''} ${(err as Error).message}`)
 		return false
 	}

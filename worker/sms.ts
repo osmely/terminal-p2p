@@ -2,6 +2,7 @@
 // los avisos urgentes del radar (tomó una oferta: hay que pagar a tiempo). Cada SMS cuesta: con tope por cuenta y día
 import { cubaDate } from './livehistory.ts'
 import type { D1 } from './rates.ts'
+import { countNotify, type NotifyKind } from './notifystats.ts'
 
 export interface SmsEnv {
 	DB: D1
@@ -94,6 +95,7 @@ export async function sendCode(env: SmsEnv, license: string, raw: unknown, now: 
 	if (!(await spend(env.DB, license, now))) return 'Hoy ya se mandaron muchos SMS a tu cuenta: prueba mañana'
 	try {
 		const res = await otp(env, '/send', { phoneNumber: phone, expiresInSeconds: 600, digits: 6 }, fetcher)
+		await countNotify(env.DB, 'sms', 'code', res.ok, now)
 		if (!res.ok) {
 			const e = await errOf(res)
 			if (res.status === 429) return 'Ya te mandamos un código hace poco: úsalo o espera unos minutos'
@@ -129,6 +131,7 @@ export async function verifyCode(env: SmsEnv, license: string, raw: unknown, now
 			return 'No pudimos comprobar el código ahora mismo. Prueba más tarde'
 		}
 		await env.DB.prepare('UPDATE pro_sms SET phone = pending, verified_at = ?, pending = NULL, hash = NULL WHERE license = ?').bind(now, license).run()
+		await countNotify(env.DB, 'sms', 'verified', true, now)
 		return null
 	} catch (err) {
 		console.error(`sms: ${(err as Error).message}`)
@@ -139,13 +142,14 @@ export async function verifyCode(env: SmsEnv, license: string, raw: unknown, now
 export const removeSms = (db: D1, license: string) => db.prepare('DELETE FROM pro_sms WHERE license = ?').bind(license).run()
 
 // Un aviso al número verificado de la cuenta (si tiene y queda tope hoy). OTP Cuba cobra el intento aunque falle
-export async function smsUser(env: Partial<SmsEnv> & { DB: D1 }, license: string, text: string, now: number, fetcher: typeof fetch = fetch): Promise<boolean> {
+export async function smsUser(env: Partial<SmsEnv> & { DB: D1 }, license: string, text: string, now: number, fetcher: typeof fetch = fetch, kind: NotifyKind = 'radar'): Promise<boolean> {
 	if (!smsOn(env)) return false
 	try {
 		const r = await rowOf(env.DB, license)
 		if (!r?.phone) return false
 		if (!(await spend(env.DB, license, now))) return false
 		const res = await otp(env as SmsEnv, '/sms/send', { phoneNumber: r.phone, message: smsPlain(text) }, fetcher, false)
+		await countNotify(env.DB, 'sms', kind, res.ok, now)
 		if (!res.ok) {
 			const e = await errOf(res)
 			console.error(`sms: OTP Cuba respondió ${res.status} al mandar un aviso${e.error ? `: ${e.error}` : ''}`)

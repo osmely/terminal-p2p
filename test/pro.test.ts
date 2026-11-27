@@ -1992,3 +1992,24 @@ test('topes por IP: IPv4 tal cual, IPv6 por su red /64', () => {
 	assert.equal(ip('::1'), '0:0:0:0::/64')
 	assert.equal(ip(), 'sin-ip')
 })
+
+test('admin → Avisos: quién tiene SMS o correo y cuántos avisos salen por canal y día', async () => {
+	const s = setup()
+	const admin = (query: string) =>
+		proAdmin(new Request(`https://app.terminalp2p.com/admin/pro${query}`, { headers: { Authorization: `Basic ${btoa('x:panel')}` } }), s.env, s.now()).then((r) => r.text())
+	const { countNotify } = await import('../worker/notifystats.ts')
+	assert.match(await admin('?view=avisos'), /Todavía no ha salido ningún aviso/)
+	await s.trial(P1, 'ana')
+	s.db.prepare("INSERT INTO pro_sms (license, phone, verified_at, sent) VALUES ('qp:ana', '+5351234567', ?, 1)").run(s.now())
+	s.db.prepare("INSERT INTO pro_mail (license, email, verified_at, sent) VALUES ('qp:ana', 'ana@gmail.com', ?, 1)").run(s.now())
+	await countNotify(s.env.DB, 'sms', 'radar', true, s.now())
+	await countNotify(s.env.DB, 'sms', 'radar', false, s.now())
+	await countNotify(s.env.DB, 'mail', 'offers', true, s.now())
+	const page = await admin('?view=avisos')
+	assert.match(page, /SMS · Radar tomó/)
+	assert.match(page, /<td>1 <span class="ask">\(1 fallaron\)<\/span><\/td>/)
+	assert.match(page, /Correo · Tus ofertas/)
+	assert.match(page, /@ana/)
+	// El número y el correo nunca se enseñan en el panel
+	assert.ok(!page.includes('5351234567') && !page.includes('ana@gmail.com'))
+})

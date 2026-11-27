@@ -2,7 +2,7 @@
 // métricas del P2P, el simulador y Pro (inicio con lo pendiente, pagos, cuentas, informes y registro), con una
 // barra lateral para moverse entre todo
 
-export type AdminTab = 'metrics' | 'sim' | 'live' | 'pro' | 'pro-pagos' | 'pro-cuentas' | 'pro-incidencias' | 'pro-informes' | 'pro-registro' | 'pro-buzon'
+export type AdminTab = 'metrics' | 'sim' | 'live' | 'pro' | 'pro-pagos' | 'pro-cuentas' | 'pro-incidencias' | 'pro-informes' | 'pro-registro' | 'pro-buzon' | 'pro-avisos'
 
 // Iconos de trazo (24×24), en línea para no depender de nada externo
 const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`
@@ -17,6 +17,7 @@ const ICONS = {
 	flag: icon('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
 	bell: icon('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
 	pulse: icon('<path d="M2 12h4l3-8 4 16 3-8h6"/>'),
+	send: icon('<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>'),
 }
 
 const NAV: [string, [AdminTab, string, string, string][]][] = [
@@ -35,6 +36,7 @@ const NAV: [string, [AdminTab, string, string, string][]][] = [
 			['pro-pagos', 'Pagos', '/admin/pro?view=pagos', ICONS.card],
 			['pro-cuentas', 'Cuentas', '/admin/pro?view=cuentas', ICONS.users],
 			['pro-buzon', 'Buzón', '/admin/pro?view=buzon', ICONS.bell],
+			['pro-avisos', 'Avisos', '/admin/pro?view=avisos', ICONS.send],
 			['pro-incidencias', 'Incidencias', '/admin/pro?view=incidencias', ICONS.flag],
 			['pro-informes', 'Informes', '/admin/pro?view=informes', ICONS.report],
 			['pro-registro', 'Registro', '/admin/pro?view=registro', ICONS.list],
