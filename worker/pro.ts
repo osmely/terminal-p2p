@@ -20,6 +20,7 @@ import { ORDERS_PAUSED_MSG, ordersPaused, proEnabled, setOrdersPaused, setProEna
 import { dailyPostOn, lastPosts, POST_HOUR, setDailyPost, testDailyPost } from './community.ts'
 import { COINS } from '../src/terminal/market.ts'
 import { checkToken, cleanRadar, sealToken, type RadarServerEnv, type SealedToken } from '../pro/radarserver.ts'
+import { robotAction, robotPage } from '../pro/bot/admin.ts'
 import { liveClients, liveSimulate, liveStatus, liveStub, type LagStats, type LiveClient, type LiveEnv, type LiveState } from './livebook.ts'
 import { cubaDate, liveDay, SLOT_MS, type LiveDay } from './livehistory.ts'
 import { addAlert, deleteAlert, latestRates, listAlerts, MAX_ALERTS, stockOf } from './ratealerts.ts'
@@ -2401,6 +2402,7 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 				await retireMessage(db, Number(f.get('id')), now)
 				notice = '<p class="ok">Mensaje retirado: ya no se ve en ningún buzón.</p>'
 			}
+			if (action.startsWith('robot-')) notice = (await robotAction(env as never, action, f, now)) ?? notice
 			// Todo lo que sale bien queda en el registro: qué, sobre quién y lo que dijo el panel
 			if (action && notice.startsWith('<p class="ok">')) {
 				const target = ['username', 'u', 'to', 'checkout', 'id', 'invoice', 'uuid', 'license'].map((k) => String(f.get(k) ?? '')).find(Boolean) ?? null
@@ -2433,6 +2435,7 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 	if (view === 'incidencias') return incidentsPage(env, flash, now, url)
 	if (view === 'buzon') return inboxPage(env, flash, now, url)
 	if (view === 'avisos') return alertsPage(env, flash, now)
+	if (view === 'robot') return proPage(env, 'robot', 'Robot', await robotPage(env as never, flash, now))
 	if (q) return searchPage(env, flash, now, q, url)
 	return homePage(env, flash, now)
 }

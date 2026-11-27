@@ -15,6 +15,7 @@ import { notify, type AlertEnv } from './alerts.ts'
 import { deliverPush, ownerPush, pushTargets, takerPush, TARGETS_TTL_MS, type PushEnv, type PushNotice } from './push.ts'
 import { Presence, type PresenceEnv } from '../pro/presence.ts'
 import { radarEngineFor, tokenStore } from '../pro/radarserver.ts'
+import { robotFor } from '../pro/bot/hook.ts'
 import { measureQvaPay } from './probe.ts'
 import { referenceOf } from '../src/terminal/stats.ts'
 
@@ -113,11 +114,14 @@ export class LiveBook {
 	private ctx: DurableObjectState
 	private env: LiveEnv
 	private radar: ReturnType<typeof radarEngineFor> = null
+	// El robot de USDT (BSC): ve sus avisos al momento, como el radar (se controla desde el panel)
+	private robot: ReturnType<typeof robotFor> = null
 
 	constructor(ctx: DurableObjectState, env: LiveEnv) {
 		this.ctx = ctx
 		this.env = env
 		this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+		this.robot = robotFor(env as never, (p) => ctx.waitUntil(p))
 		this.radar = radarEngineFor(ctx as never, env as never, {
 			owner: (uuid) => this.book.owners.get(uuid),
 			reference: (coin) => referenceOf(this.done.get(coin)?.data ?? null)?.sell ?? null,
@@ -284,6 +288,7 @@ export class LiveBook {
 		const ch = e ? this.book.apply(e) : null
 		if (e) {
 			if (ch?.act) this.radar?.onAct(ch.act.kind, ch.act.uuid, this.book.offers.get(ch.act.uuid), rx)
+			if (this.robot && e.data?.coin === 'USDTBSC') this.ctx.waitUntil(this.robot.onEvent(e).catch((err) => console.error(`robot: ${(err as Error).message}`)))
 			this.events++
 			this.lastEvent = Date.now()
 		}
@@ -729,6 +734,8 @@ export class LiveBook {
 				this.own = await ownRefs(this.env.DB, now).catch((err) => (console.error(`referencia propia: ${(err as Error).message}`), this.own))
 			}
 			await this.checkPresence(now)
+			// Sin esperarlo: lo que pregunta a QvaPay y a la cadena no frena el libro
+			if (this.robot) this.ctx.waitUntil(this.robot.tick().catch((err) => console.error(`robot: ${(err as Error).message}`)))
 			const watched = new Set(this.ctx.getWebSockets().flatMap((ws) => (ws.deserializeAttachment() as Sock | null)?.subs ?? []))
 			const feed = this.feedOn(now)
 			for (const coin of COINS.map((c) => c.tick))

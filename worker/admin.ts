@@ -2,7 +2,7 @@
 // métricas del P2P, el simulador y Pro (inicio con lo pendiente, pagos, cuentas, informes y registro), con una
 // barra lateral para moverse entre todo
 
-export type AdminTab = 'metrics' | 'sim' | 'live' | 'pro' | 'pro-pagos' | 'pro-cuentas' | 'pro-incidencias' | 'pro-informes' | 'pro-registro' | 'pro-buzon' | 'pro-avisos'
+export type AdminTab = 'metrics' | 'sim' | 'live' | 'pro' | 'pro-pagos' | 'pro-cuentas' | 'pro-incidencias' | 'pro-informes' | 'pro-registro' | 'pro-buzon' | 'pro-avisos' | 'robot'
 
 // Iconos de trazo (24×24), en línea para no depender de nada externo
 const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`
@@ -18,6 +18,7 @@ const ICONS = {
 	bell: icon('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
 	pulse: icon('<path d="M2 12h4l3-8 4 16 3-8h6"/>'),
 	send: icon('<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>'),
+	bot: icon('<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>'),
 }
 
 const NAV: [string, [AdminTab, string, string, string][]][] = [
@@ -27,6 +28,7 @@ const NAV: [string, [AdminTab, string, string, string][]][] = [
 			['metrics', 'Métricas', '/admin/metrics', ICONS.chart],
 			['sim', 'Simulador', '/admin/sim', ICONS.candles],
 			['live', 'En vivo', '/admin/pro?view=envivo', ICONS.pulse],
+			['robot', 'Robot', '/admin/pro?view=robot', ICONS.bot],
 		],
 	],
 	[
@@ -115,6 +117,7 @@ input::placeholder{color:var(--muted)}
 textarea{width:100%;min-height:260px;background:var(--surface);border:1px solid var(--line2);border-radius:10px;padding:12px;font:13px/1.5 ui-monospace,Menlo,monospace}
 button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 14px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:#fff;font-weight:600;font-size:13.5px;cursor:pointer;white-space:nowrap}
 button:hover{filter:brightness(1.08)}
+button:disabled{opacity:.45;cursor:not-allowed;filter:none}
 button.ghost{background:var(--surface);border-color:var(--line2);color:var(--text)}button.ghost:hover{background:var(--raised);filter:none}
 button.danger{background:transparent;border-color:color-mix(in srgb,var(--ask) 45%,transparent);color:var(--ask)}
 .ph-actions a.btn,.panel-a a.btn,.panel-f a.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:var(--surface);color:var(--text);font-weight:500;font-size:13px}.ph-actions a.btn:hover,.panel-a a.btn:hover,.panel-f a.btn:hover{background:var(--raised);text-decoration:none}
