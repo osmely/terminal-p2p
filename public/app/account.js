@@ -215,6 +215,30 @@ async function acctAlerts(d) {
 		</section>`
 				: ''
 		}
+		${
+			d.ntfy
+				? `<section class="sec-box">
+			<p class="sec-box-t">${tl('acct.ntfyTitle')}</p>
+			<p class="notice bad">${tl('acct.ntfyAndroidOnly')}</p>
+			${
+				d.ntfy.topic
+					? `<div class="acct-tg${d.ntfy.listening ? ' on' : ''}"><span>${tl(d.ntfy.listening ? 'acct.ntfyListening' : 'acct.ntfyNotYet')}</span><button class="link small" id="ntfyOff">${tl('acct.mailOff')}</button></div>
+			<ol class="hint ntfy-steps">
+				<li>${tl('acct.ntfyStep1')}</li>
+				<li>${tl('acct.ntfyStep2')}<br /><code class="mono">${esc(d.ntfy.topic)}</code> <button class="link small" data-copy="${esc(d.ntfy.topic)}">${tl('acct.copy')}</button></li>
+				<li>${tl('acct.ntfyStep3')}<br /><code class="mono">${esc(d.ntfy.server)}</code> <button class="link small" data-copy="${esc(d.ntfy.server)}">${tl('acct.copy')}</button></li>
+			</ol>
+			<a class="btn block" href="ntfy://${esc(d.ntfy.server.replace(/^https:\/\//, ''))}/${esc(d.ntfy.topic)}">${tl('acct.ntfyOpen')}</a>
+			<button class="btn block" id="ntfyTest">${tl('acct.ntfyTest')}</button>
+			<p class="acct-ch-t">${tl('acct.whatArrives')}</p>
+			${radarItem('ntfy', tl('acct.radarTaken'))}
+			${item('alOffersNtfy', d.offersNtfy, tl('acct.offersItem'))}
+			<p class="hint">${tl('acct.radarDropped')} ${tl('acct.ntfyAndroid')}</p>`
+					: `<p class="hint">${tl('acct.ntfyWhat')}</p><button class="btn block" id="ntfyOn">${tl('acct.ntfyOn')}</button>`
+			}
+		</section>`
+				: ''
+		}
 	</div>`
 	const sync = () => {
 		const c = $('alCoin').value
@@ -258,8 +282,28 @@ async function acctAlerts(d) {
 		const t = setInterval(tick, 1000)
 		tick()
 	}
+	// ntfy: activarlo (le damos su tema), quitarlo, mandarse una prueba y copiar el tema o el servidor
+	$('ntfyOn')?.addEventListener('click', (e) => sms('/pro/ntfy/on', {}, 'acct.ntfyEnabled', e.target))
+	$('ntfyOff')?.addEventListener('click', () => sms('/pro/ntfy/off', {}, 'acct.ntfyRemoved'))
+	$('ntfyTest')?.addEventListener('click', (e) => sms('/pro/ntfy/test', {}, 'acct.ntfyTested', e.target))
+	for (const b of $('acctAlerts').querySelectorAll('[data-copy]'))
+		b.onclick = () =>
+			navigator.clipboard
+				?.writeText(b.dataset.copy)
+				.then(() => toast(tl('acct.copied')))
+				.catch(() => {})
+	$('alOffersNtfy')?.addEventListener('change', async (e) => {
+		const on = e.target.checked
+		try {
+			acctAlerts(await proFetch('/pro/alerts/offers', { print: TPPro.print, on, channel: 'ntfy' }))
+			toast(tl(on ? 'acct.offersNtfyOn' : 'acct.offersOff'))
+		} catch (err) {
+			e.target.checked = !on
+			toast(err.message, true)
+		}
+	})
 	// Lo del radar por cada canal
-	for (const k of ['tg', 'sms', 'mail'])
+	for (const k of ['tg', 'sms', 'mail', 'ntfy'])
 		$(`alR_${k}`)?.addEventListener('change', (e) => {
 			radar.setChannel(k, e.target.checked)
 			toast(tl(e.target.checked ? 'acct.radarChOn' : 'acct.radarChOff'))

@@ -11,6 +11,7 @@ import type { D1 } from './rates.ts'
 import { appUrl, tellUser, type BotEnv } from './userbot.ts'
 import { mailUser, type MailEnv } from './mail.ts'
 import { countNotify } from './notifystats.ts'
+import { ntfyUser, type NtfyEnv } from './ntfy.ts'
 
 const COIN = new Map(COINS.map((c) => [c.tick as string, c]))
 // Un evento más viejo que esto no avisa (tras un corte del feed llegarían de golpe cosas ya pasadas)
@@ -82,7 +83,7 @@ export async function offerWatchers(db: D1, now: number) {
 			`SELECT a.owner, a.license FROM pro_offer_alerts a
 			   JOIN pro_licenses l ON l.uuid = a.license
 			   LEFT JOIN pro_telegram t ON t.license = a.license
-			  WHERE l.merged_into IS NULL AND l.revoked = 0 AND l.expires_at > ? AND ((a.tg = 1 AND t.license IS NOT NULL) OR a.mail = 1)`,
+			  WHERE l.merged_into IS NULL AND l.revoked = 0 AND l.expires_at > ? AND ((a.tg = 1 AND t.license IS NOT NULL) OR a.mail = 1 OR a.ntfy = 1)`,
 		)
 		.bind(now)
 		.all<{ owner: string; license: string }>()
@@ -94,28 +95,29 @@ export const sendNotice = (env: BotEnv, license: string, text: string, fetcher: 
 
 // Por dónde los quiere: Telegram y/o correo
 export async function offerChannels(db: D1, license: string) {
-	const r = await db.prepare('SELECT tg, mail FROM pro_offer_alerts WHERE license = ?').bind(license).first<{ tg: number; mail: number }>()
-	return { tg: !!r?.tg, mail: !!r?.mail }
+	const r = await db.prepare('SELECT tg, mail, ntfy FROM pro_offer_alerts WHERE license = ?').bind(license).first<{ tg: number; mail: number; ntfy: number }>()
+	return { tg: !!r?.tg, mail: !!r?.mail, ntfy: !!r?.ntfy }
 }
 export const offerAlertsOn = async (db: D1, license: string) => (await offerChannels(db, license)).tg
 
 // Lo manda por cada canal que tenga encendido. El asunto del correo es la primera línea del aviso
-export async function deliverNotice(env: BotEnv & Partial<Omit<MailEnv, 'DB'>> & { DB: D1 }, license: string, text: string, now: number, fetcher: typeof fetch = fetch) {
+export async function deliverNotice(env: BotEnv & Partial<Omit<MailEnv, 'DB'>> & Partial<Omit<NtfyEnv, 'DB'>> & { DB: D1 }, license: string, text: string, now: number, fetcher: typeof fetch = fetch) {
 	const ch = await offerChannels(env.DB, license)
 	if (ch.tg) await countNotify(env.DB, 'tg', 'offers', await sendNotice(env, license, text, fetcher), now)
 	if (ch.mail) await mailUser(env, license, text.split('\n')[0].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&'), text, now, { text: 'Abrir mis operaciones', url: `${appUrl(env)}/#ops` }, 'offers')
+	if (ch.ntfy) await ntfyUser(env, license, text, now, { kind: 'offers', priority: 4, link: { text: 'Abrir mis operaciones', url: `${appUrl(env)}/#ops` } }, fetcher)
 }
 
 // channel: el que se enciende o apaga (los otros quedan como estaban). Sin ninguno encendido, se borra la fila
-export async function setOfferAlerts(db: D1, license: string, owner: string, on: boolean, now: number, channel: 'tg' | 'mail' = 'tg') {
-	const had = await db.prepare('SELECT owner, tg, mail FROM pro_offer_alerts WHERE license = ?').bind(license).first<{ owner: string; tg: number; mail: number }>()
-	const ch = { tg: !!had?.tg, mail: !!had?.mail, [channel]: on }
-	if (!ch.tg && !ch.mail) return void (await db.prepare('DELETE FROM pro_offer_alerts WHERE license = ?').bind(license).run())
+export async function setOfferAlerts(db: D1, license: string, owner: string, on: boolean, now: number, channel: 'tg' | 'mail' | 'ntfy' = 'tg') {
+	const had = await db.prepare('SELECT owner, tg, mail, ntfy FROM pro_offer_alerts WHERE license = ?').bind(license).first<{ owner: string; tg: number; mail: number; ntfy: number }>()
+	const ch = { tg: !!had?.tg, mail: !!had?.mail, ntfy: !!had?.ntfy, [channel]: on }
+	if (!ch.tg && !ch.mail && !ch.ntfy) return void (await db.prepare('DELETE FROM pro_offer_alerts WHERE license = ?').bind(license).run())
 	const who = (owner || had?.owner || '').toLowerCase()
 	if (!who) return
 	// Un mismo dueño con otra licencia (cambió de usuario) o una licencia con otro uuid: se queda lo de ahora
 	await db.batch([
 		db.prepare('DELETE FROM pro_offer_alerts WHERE owner = ? OR license = ?').bind(who, license),
-		db.prepare('INSERT INTO pro_offer_alerts (owner, license, created_at, tg, mail) VALUES (?, ?, ?, ?, ?)').bind(who, license, now, ch.tg ? 1 : 0, ch.mail ? 1 : 0),
+		db.prepare('INSERT INTO pro_offer_alerts (owner, license, created_at, tg, mail, ntfy) VALUES (?, ?, ?, ?, ?, ?)').bind(who, license, now, ch.tg ? 1 : 0, ch.mail ? 1 : 0, ch.ntfy ? 1 : 0),
 	])
 }

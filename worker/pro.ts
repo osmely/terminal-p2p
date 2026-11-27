@@ -15,7 +15,7 @@ import { clearWho, clientIp, readWho, sessionCookie, sessionToken } from './sess
 import { alertsReady, notify, panelUrl, tgEsc, type AlertEnv } from './alerts.ts'
 import { seal, sendBackup, snapshot } from './backup.ts'
 import { GRACE_MS, INCIDENT_NAME, openIncidents, recordIncident, resolveIncident, type Incident } from './incidents.ts'
-import { cleanRadarHit, connectBot, linked, linkUrl, radarButton, radarMailLink, radarMailSubject, radarSms, radarText, tellDays, tellPaid, tellRefund, tellUser, unlink, botWebhook } from './userbot.ts'
+import { appUrl, radarNtfy, cleanRadarHit, connectBot, linked, linkUrl, radarButton, radarMailLink, radarMailSubject, radarSms, radarText, tellDays, tellPaid, tellRefund, tellUser, unlink, botWebhook } from './userbot.ts'
 import { ORDERS_PAUSED_MSG, ordersPaused, proEnabled, setOrdersPaused, setProEnabled } from './flags.ts'
 import { dailyPostOn, lastPosts, POST_HOUR, setDailyPost, testDailyPost } from './community.ts'
 import { COINS } from '../src/terminal/market.ts'
@@ -26,6 +26,8 @@ import { addAlert, deleteAlert, latestRates, listAlerts, MAX_ALERTS, stockOf } f
 import { offerAlertsOn, offerChannels, setOfferAlerts } from './offeralerts.ts'
 import { removeSms, sendCode, smsOn, smsState, smsUser, verifyCode, type SmsEnv } from './sms.ts'
 import { countNotify } from './notifystats.ts'
+import { ntfyEnable, ntfyOn, ntfyRemove, ntfyState, ntfyTest, ntfyUser, type NtfyEnv } from './ntfy.ts'
+import type { NtfyNamespace } from './ntfyhub.ts'
 import { mailOn, mailState, mailUser, removeMail, sendMailCode, verifyMailCode, type MailBinding, type MailEnv } from './mail.ts'
 import { ACCESS_NAME, accessError, accessOf, activeBlocks, blockOf, isActive, liftBlock, setBlock, type AccessLevel, type Block } from './blocks.ts'
 import { BODY_MAX, ctaOf, hideMessages, isSegment, listInbox, markRead, retireMessage, SEGMENTS, segmentAccounts, sendInbox, sentMessages, TITLE_MAX, type InboxEnv } from './inbox.ts'
@@ -40,6 +42,9 @@ export interface ProEnv extends AlertEnv {
 	// Cloudflare Email Sending: avisos del radar por correo (mail.ts)
 	EMAIL?: MailBinding
 	MAIL_ON?: string
+	// Nuestro mini servidor ntfy (ntfyhub.ts): avisos que suenan como alarma
+	NTFY?: NtfyNamespace
+	NTFY_ON?: string
 	// App de comerciante de QvaPay: facturas y quién pagó. Sin ellas no se puede comprar
 	QVAPAY_APP_ID?: string
 	QVAPAY_APP_SECRET?: string
@@ -931,6 +936,7 @@ export async function accountView(db: D1, license: string | null, now: number) {
 		telegram: await linked(db, l.uuid),
 		sms: (await smsState(db, l.uuid)).phone,
 		mail: (await mailState(db, l.uuid)).email,
+		ntfy: !!(await db.prepare('SELECT 1 AS x FROM pro_ntfy WHERE license = ?').bind(l.uuid).first().catch(() => null)),
 	}
 }
 
@@ -1113,7 +1119,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			t.print = print
 			const license = await deviceAccount(req, db, print, env.PRO_KEY, now)
 			if (!license) return needWho('ver tu cuenta')
-			return json(200, { ...(await accountView(db, license, now)), smsOn: smsOn(env), mailOn: mailOn(env) })
+			return json(200, { ...(await accountView(db, license, now)), smsOn: smsOn(env), mailOn: mailOn(env), ntfyOn: ntfyOn(env) })
 		}
 
 		// Ya no se piden devoluciones desde el terminal (los terminales viejos aún tienen el botón)
@@ -1161,14 +1167,14 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 				// El feed dice el uuid de QvaPay del dueño de cada oferta: sale de la cookie que firma el relé con el perfil de QvaPay
 				const who = await readWho(req.headers.get('cookie'), print, env.PRO_KEY!, now)
 				if (b.on && (!who || accountOf(who.username) !== license)) return json(409, { error: 'Vuelve a conectar tu cuenta de QvaPay en este navegador y prueba otra vez' })
-				const channel = b.channel === 'mail' ? 'mail' : 'tg'
+				const channel = b.channel === 'mail' ? 'mail' : b.channel === 'ntfy' ? 'ntfy' : 'tg'
 				await setOfferAlerts(db, license, who?.uuid ?? '', !!b.on, now, channel)
-				t.detail = `${b.on ? 'Activó' : 'Quitó'} los avisos de sus ofertas${channel === 'mail' ? ' por correo' : ''}`
+				t.detail = `${b.on ? 'Activó' : 'Quitó'} los avisos de sus ofertas${channel === 'mail' ? ' por correo' : channel === 'ntfy' ? ' por ntfy' : ''}`
 			} else t.skip = true
 			// Con la tasa de cada mercado y el precio de las acciones de sus avisos
 			const alerts = await listAlerts(db, license)
 			const stockKeys = [...new Set(alerts.map((x) => x.coin).filter((c) => stockOf(c)))]
-			return json(200, { alerts, offers: await offerAlertsOn(db, license), offersMail: (await offerChannels(db, license)).mail, telegram: await linked(db, license), sms: smsOn(env) ? await smsState(db, license, now) : null, mail: mailOn(env) ? await mailState(db, license, now) : null, rates: await latestRates(db, [...COINS.map((c) => c.tick), ...stockKeys], now, fetcher), max: MAX_ALERTS })
+			return json(200, { alerts, offers: await offerAlertsOn(db, license), offersMail: (await offerChannels(db, license)).mail, offersNtfy: (await offerChannels(db, license)).ntfy, telegram: await linked(db, license), sms: smsOn(env) ? await smsState(db, license, now) : null, mail: mailOn(env) ? await mailState(db, license, now) : null, ntfy: ntfyOn(env) ? await ntfyState({ ...env, DB: db } as NtfyEnv, license) : null, rates: await latestRates(db, [...COINS.map((c) => c.tick), ...stockKeys], now, fetcher), max: MAX_ALERTS })
 		}
 		// Avisos por SMS (sms.ts): mandar el código al número que pone en «Mi cuenta», comprobarlo y quitar el número.
 		// Solo con Pro activo
@@ -1219,6 +1225,30 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			}
 			return json(200, { mail: await mailState(db, license, now) })
 		}
+		// Avisos por ntfy (ntfy.ts): activarlo (le damos su tema), quitarlo o mandarse una prueba. Solo con Pro activo
+		if (route === 'POST /pro/ntfy/on' || route === 'POST /pro/ntfy/off' || route === 'POST /pro/ntfy/test') {
+			const b = await readBody(req)
+			const print = printOf(b.print)
+			const license = await deviceAccount(req, db, print, env.PRO_KEY, now)
+			Object.assign(t, { kind: 'telegram', print, account: license, detail: 'Avisos por ntfy' })
+			if (!license) return needWho('recibir avisos')
+			const l = await db.prepare('SELECT expires_at, revoked FROM pro_licenses WHERE uuid = ? AND merged_into IS NULL').bind(license).first<{ expires_at: number; revoked: number }>()
+			if (!l || l.revoked || l.expires_at <= now) return json(403, { error: 'Los avisos por ntfy son parte de Pro' })
+			const ntfyEnv = { ...env, DB: db } as NtfyEnv
+			if (!ntfyOn(ntfyEnv)) return json(503, { error: 'Los avisos por ntfy no están disponibles ahora mismo' })
+			if (route === 'POST /pro/ntfy/on') {
+				await ntfyEnable(ntfyEnv, license, now)
+				t.detail = 'Activó los avisos por ntfy'
+			} else if (route === 'POST /pro/ntfy/off') {
+				await ntfyRemove(db, license)
+				t.detail = 'Quitó los avisos por ntfy'
+			} else {
+				const err = await ntfyTest(ntfyEnv, license, now, appUrl(env), fetcher)
+				t.detail = err ? `Avisos por ntfy: no salió la prueba (${err})` : 'Avisos por ntfy: se mandó una prueba'
+				if (err) return json(400, { error: err })
+			}
+			return json(200, { ntfy: await ntfyState(ntfyEnv, license) })
+		}
 		if (route === 'POST /pro/telegram/webhook') {
 			t.skip = true
 			return botWebhook(req, env, now, fetcher)
@@ -1262,11 +1292,14 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			const texted = hit.kind === 'taken' && b.sms !== false && (await smsUser({ ...env, DB: db } as SmsEnv, l.uuid, radarSms(hit), now, fetcher))
 			// Y por correo, si lo puso
 			const mailed = hit.kind === 'taken' && b.mail !== false && (await mailUser({ ...env, DB: db } as MailEnv, l.uuid, radarMailSubject(hit), radarText(hit), now, radarMailLink(env)))
-			// Si no salió por ningún lado (sin chat, teléfono ni correo, o fallaron), no cuenta como mandado
-			if (!sent && !texted && !mailed) await db.prepare('DELETE FROM pro_radar_sent WHERE license = ? AND offer = ? AND kind = ?').bind(l.uuid, hit.offer, hit.kind).run()
+			// Y por ntfy (suena como alarma)
+			const rang = hit.kind === 'taken' && b.ntfy !== false && (await ntfyUser({ ...env, DB: db } as NtfyEnv, l.uuid, radarNtfy(hit), now, { kind: 'radar', priority: 5, link: radarMailLink(env) }, fetcher))
+			// Si no salió por ningún lado (sin chat, teléfono, correo ni ntfy, o fallaron), no cuenta como mandado
+			if (!sent && !texted && !mailed && !rang) await db.prepare('DELETE FROM pro_radar_sent WHERE license = ? AND offer = ? AND kind = ?').bind(l.uuid, hit.offer, hit.kind).run()
 			t.detail += sent ? ' · enviado por Telegram' : ' · no salió por Telegram (sin chat conectado o Telegram falló)'
 			if (texted) t.detail += ' · y por SMS'
 			if (mailed) t.detail += ' · y por correo'
+			if (rang) t.detail += ' · y por ntfy'
 			return json(200, { ok: true, sent })
 		}
 
@@ -1968,7 +2001,7 @@ async function alertsPage(env: ProEnv, notice: string, now: number) {
 	const db = env.DB
 	const live = 'l.merged_into IS NULL AND l.revoked = 0 AND l.expires_at > ?'
 	const one = async (sql: string) => (await db.prepare(sql).bind(now).first<{ n: number }>().catch(() => null))?.n ?? 0
-	const [tg, sms, smsWait, mail, mailWait, offTg, offMail] = await Promise.all([
+	const [tg, sms, smsWait, mail, mailWait, offTg, offMail, ntfy, offNtfy] = await Promise.all([
 		one(`SELECT COUNT(*) AS n FROM pro_telegram t JOIN pro_licenses l ON l.uuid = t.license WHERE ${live}`),
 		one(`SELECT COUNT(*) AS n FROM pro_sms s JOIN pro_licenses l ON l.uuid = s.license WHERE s.phone IS NOT NULL AND ${live}`),
 		one(`SELECT COUNT(*) AS n FROM pro_sms s JOIN pro_licenses l ON l.uuid = s.license WHERE s.phone IS NULL AND s.pending IS NOT NULL AND ${live}`),
@@ -1976,6 +2009,8 @@ async function alertsPage(env: ProEnv, notice: string, now: number) {
 		one(`SELECT COUNT(*) AS n FROM pro_mail m JOIN pro_licenses l ON l.uuid = m.license WHERE m.email IS NULL AND m.pending IS NOT NULL AND ${live}`),
 		one(`SELECT COUNT(*) AS n FROM pro_offer_alerts a JOIN pro_licenses l ON l.uuid = a.license WHERE a.tg = 1 AND ${live}`),
 		one(`SELECT COUNT(*) AS n FROM pro_offer_alerts a JOIN pro_licenses l ON l.uuid = a.license WHERE a.mail = 1 AND ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_ntfy x JOIN pro_licenses l ON l.uuid = x.license WHERE ${live}`),
+		one(`SELECT COUNT(*) AS n FROM pro_offer_alerts a JOIN pro_licenses l ON l.uuid = a.license WHERE a.ntfy = 1 AND ${live}`),
 	])
 	const since = cubaDate(now - 13 * DAY_MS)
 	const { results: stats } = await db
@@ -1996,11 +2031,12 @@ async function alertsPage(env: ProEnv, notice: string, now: number) {
 		${card('Telegram', n(tg), `cuentas con Pro conectadas · ${n(offTg)} con sus ofertas`)}
 		${card('SMS', n(sms), `números verificados${smsWait ? ` · ${n(smsWait)} esperando el código` : ''}`)}
 		${card('Correo', n(mail), `correos verificados${mailWait ? ` · ${n(mailWait)} esperando el código` : ''} · ${n(offMail)} con sus ofertas`)}
+		${card('ntfy', n(ntfy), `cuentas con su tema · ${n(offNtfy)} con sus ofertas`)}
 		${card('Este mes', `${n(m('sms').ok)} SMS`, `≈ ${n(m('sms').ok * 6)} CUP · ${n(m('mail').ok)} correos de 3,000 incluidos`)}
 	</div>`
 	// Por día: cada canal con lo que salió de cada tipo (los fallos, en rojo)
-	const KINDS: [string, string][] = [['radar', 'Radar tomó'], ['found', 'Radar encontró'], ['offers', 'Tus ofertas'], ['token', 'Token caído'], ['code', 'Códigos'], ['verified', 'Verificados']]
-	const CHANNELS: [string, string][] = [['tg', 'Telegram'], ['sms', 'SMS'], ['mail', 'Correo']]
+	const KINDS: [string, string][] = [['radar', 'Radar tomó'], ['found', 'Radar encontró'], ['offers', 'Tus ofertas'], ['token', 'Token caído'], ['code', 'Códigos'], ['verified', 'Verificados'], ['test', 'Pruebas']]
+	const CHANNELS: [string, string][] = [['tg', 'Telegram'], ['sms', 'SMS'], ['mail', 'Correo'], ['ntfy', 'ntfy']]
 	const days = [...new Set(stats.map((r) => r.day))]
 	const cell = (day: string, c: string, k: string) => {
 		const r = stats.find((x) => x.day === day && x.channel === c && x.kind === k)

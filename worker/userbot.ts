@@ -262,6 +262,23 @@ export function radarSms(h: RadarHit) {
 	return h.payBy ? `TerminalP2P: Aviso de Radar, Consulta antes de las ${clock12(h.payBy)}` : 'TerminalP2P: Aviso de Radar, Consulta a tiempo en Mis operaciones'
 }
 
+// El mismo aviso por ntfy (ntfy.ts): aquí cabe todo, así que va con el detalle de la operación y los pasos a seguir
+export function radarNtfy(h: RadarHit): { title: string; message: string } {
+	const m = RADAR_MARKETS[h.coin]
+	const who = h.peer ? `@${h.peer}` : 'alguien con una oferta recién publicada'
+	const pay = h.pay ?? h.usd * h.price
+	const until = h.payBy ? clock12(h.payBy) : null
+	if (h.side === 'sell')
+		return {
+			title: `⚡ Radar: vendiste ${money(h.usd)} QUSD`,
+			message: `Le vendiste a ${who} en ${m.name}.\n${money(h.usd)} QUSD a ${money(h.price)} ${m.unit} por QUSD\nTe tienen que pagar: ${money(pay)} ${m.unit}\n\nQué hacer:\n1. Te mandamos tus datos de pago por el chat de la operación.\n2. Espera el pago y compruébalo en tu cuenta.\n3. Libera los QUSD solo cuando veas el dinero.`,
+		}
+	return {
+		title: `⚡ Radar: compraste ${money(h.usd)} QUSD${until ? ` · paga antes de las ${until}` : ''}`,
+		message: `Le compraste a ${who} en ${m.name}.\n${money(h.usd)} QUSD a ${money(h.price)} ${m.unit} por QUSD\nTotal a pagar: ${money(pay)} ${m.unit}${until ? `\nPlazo: hasta las ${until} (hora de Cuba)` : ''}\n\nQué hacer:\n1. Abre «Mis operaciones» en el terminal.\n2. Paga ${money(pay)} ${m.unit} con los datos de pago del vendedor.\n3. Marca el pago como hecho${until ? ` antes de las ${until}` : ' a tiempo.'}\nSi no pagas a tiempo, la operación se cancela.`,
+	}
+}
+
 // El mismo aviso por correo (mail.ts): el asunto ya dice lo urgente; el cuerpo es el de Telegram
 export function radarMailSubject(h: RadarHit) {
 	if (h.side === 'sell') return '⚡ Radar: vendiste una oferta, libera solo cuando veas el pago'

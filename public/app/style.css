@@ -522,6 +522,7 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .hint b { color: var(--text); font-family: var(--mono); }
 .notice { font-size: 12.5px; padding: 11px 13px; border-radius: var(--r-sm); background: var(--accent-bg); color: var(--text-2); }
 .notice.warn { background: var(--warn-bg); }
+.notice.bad { background: var(--ask-bg); color: var(--ask); font-weight: 600; }
 .notice ul { margin: 6px 0 0; padding-left: 18px; }
 /* Orden inteligente: los pasos del plan (tomar lo que cruza y publicar el resto) */
 .smart { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 11px 13px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--r-sm); background: var(--accent-bg); }
@@ -1383,3 +1384,6 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 
 /* El banco de la tarjeta en el libro (CUP, MLC y Tropical) */
 .lvl .bank-tag { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line-strong); font: 600 9.5px var(--sans); letter-spacing: 0.02em; color: var(--text-2); vertical-align: 1px; }
+/* «Mi cuenta» → ★ Avisos → ntfy: los pasos para suscribirse */
+.ntfy-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.ntfy-steps code { word-break: break-all; font-size: 12.5px; }

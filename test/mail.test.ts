@@ -88,7 +88,7 @@ test('correo: los avisos de tus ofertas van por el canal que elija (Telegram, co
 	await DB.prepare("INSERT INTO pro_licenses (uuid, username, plan, expires_at, created_at) VALUES ('qp:ana', 'ana', 'week', ?, ?)").bind(T + 86_400_000, T).run().catch(() => {})
 	// Solo por correo: cuenta como quien lo tiene activado aunque no tenga Telegram
 	await setOfferAlerts(DB, L, 'U-ANA', true, T, 'mail')
-	assert.deepEqual(await offerChannels(DB, L), { tg: false, mail: true })
+	assert.deepEqual(await offerChannels(DB, L), { tg: false, mail: true, ntfy: false })
 	// Sin correo verificado no sale nada; con él, el asunto es la primera línea
 	await sendMailCode(env, L, 'ana@gmail.com', T)
 	await verifyMailCode(env, L, codeOf(m.sent[0]), T)
@@ -97,9 +97,9 @@ test('correo: los avisos de tus ofertas van por el canal que elija (Telegram, co
 	assert.ok(m.sent.at(-1)!.text.includes('Abrir mis operaciones: https://app.staging.terminalp2p.com/#ops'))
 	// Encender Telegram no apaga el correo; apagar los dos borra la fila
 	await setOfferAlerts(DB, L, '', true, T, 'tg')
-	assert.deepEqual(await offerChannels(DB, L), { tg: true, mail: true })
+	assert.deepEqual(await offerChannels(DB, L), { tg: true, mail: true, ntfy: false })
 	await setOfferAlerts(DB, L, '', false, T, 'mail')
 	await setOfferAlerts(DB, L, '', false, T, 'tg')
-	assert.deepEqual(await offerChannels(DB, L), { tg: false, mail: false })
+	assert.deepEqual(await offerChannels(DB, L), { tg: false, mail: false, ntfy: false })
 	assert.equal((await offerWatchers(DB, T)).size, 0)
 })

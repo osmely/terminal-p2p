@@ -37,6 +37,7 @@ import { ANALYSIS_KEY, isAnalysisTime, refreshAnalysis, refreshBook } from './an
 import { checkAlerts } from './ratealerts.ts'
 import { historySource, isStock, isTimeframe, loadHistory, loadQuote, loadQuotes, marketStatus, QUOTES_TTL_S, TIMEFRAMES, trimHistory, withIcon, type Quote } from './stocks.ts'
 import { LiveBook } from './livebook-do.ts'
+import { NtfyHub, ntfyServe } from './ntfy-do.ts'
 import { flashHtml, loadFlash } from './flash.ts'
 import { Probe, PROBE_REGIONS, type Where } from './probe.ts'
 import { cleanupPush, pushApi, refreshLive, relayTaken, type PushEnv } from './push.ts'
@@ -45,7 +46,7 @@ import { TASA_KEY, TASA_PATH, tasaData, tasaPage, type TasaData } from './tasa.t
 import { nostrSyncOn, PLATFORM_KEEP_MS, readPlatform, syncQvaPayNostr } from './qpnostr.ts'
 
 // El libro en tiempo real de Pro (un Durable Object) y la pieza que mide a QvaPay desde otras regiones
-export { LiveBook, Probe }
+export { LiveBook, NtfyHub, Probe }
 
 interface Env extends Omit<SimEnv, 'DB'>, Omit<ProEnv, 'DB' | 'METRICS_KEY'>, Omit<LiveEnv, 'DB'>, PeerStatsEnv {
 	ASSETS: Fetcher
@@ -325,6 +326,8 @@ async function safeHandle(req: Request, env: Env, ctx: ExecutionContext) {
 
 export default {
 	async fetch(req, env, ctx) {
+		// avisos.terminalp2p.com: el mini servidor ntfy (abierto: la app no sabe de contraseñas; publicar solo puede el terminal)
+		if (new URL(req.url).hostname.startsWith('avisos.')) return ntfyServe(req, env.NTFY_ON === '1' ? env.NTFY : undefined)
 		if (!env.STAGING) return safeHandle(req, env, ctx)
 		const path = new URL(req.url).pathname
 		if (path === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain' } })

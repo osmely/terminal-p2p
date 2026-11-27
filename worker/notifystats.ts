@@ -3,8 +3,8 @@
 import { cubaDate } from './livehistory.ts'
 import type { D1 } from './rates.ts'
 
-export type NotifyChannel = 'tg' | 'sms' | 'mail'
-export type NotifyKind = 'code' | 'verified' | 'radar' | 'found' | 'offers' | 'token'
+export type NotifyChannel = 'tg' | 'sms' | 'mail' | 'ntfy'
+export type NotifyKind = 'code' | 'verified' | 'test' | 'radar' | 'found' | 'offers' | 'token'
 
 export async function countNotify(db: D1, channel: NotifyChannel, kind: NotifyKind, ok: boolean, now: number) {
 	try {
