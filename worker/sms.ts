@@ -50,11 +50,11 @@ interface Row {
 }
 const rowOf = (db: D1, license: string) => db.prepare('SELECT phone, verified_at, pending, hash, sent_at, day, sent FROM pro_sms WHERE license = ?').bind(license).first<Row>()
 
-// Lo que ve «Mi cuenta»: el número verificado (tapado) y si hay uno esperando su código
-export async function smsState(db: D1, license: string) {
+// Lo que ve «Mi cuenta» (y en cuántos segundos puede pedir otro código): el número verificado (tapado) y si hay uno esperando su código
+export async function smsState(db: D1, license: string, now = Date.now()) {
 	// Sin la tabla (aún sin migrar) o si falla, como si no tuviera número
 	const r = await rowOf(db, license).catch(() => null)
-	return { phone: r?.phone ? maskPhone(r.phone) : null, pending: r?.pending ? maskPhone(r.pending) : null }
+	return { phone: r?.phone ? maskPhone(r.phone) : null, pending: r?.pending ? maskPhone(r.pending) : null, retryIn: r?.sent_at ? Math.max(0, Math.ceil((r.sent_at + CODE_GAP_MS - now) / 1000)) : 0 }
 }
 
 // Cuenta un SMS de hoy si queda tope (true) o dice que no (false)

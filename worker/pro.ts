@@ -15,7 +15,7 @@ import { clearWho, clientIp, readWho, sessionCookie, sessionToken } from './sess
 import { alertsReady, notify, panelUrl, tgEsc, type AlertEnv } from './alerts.ts'
 import { seal, sendBackup, snapshot } from './backup.ts'
 import { GRACE_MS, INCIDENT_NAME, openIncidents, recordIncident, resolveIncident, type Incident } from './incidents.ts'
-import { cleanRadarHit, connectBot, linked, linkUrl, radarButton, radarSms, radarText, tellDays, tellPaid, tellRefund, tellUser, unlink, botWebhook } from './userbot.ts'
+import { cleanRadarHit, connectBot, linked, linkUrl, radarButton, radarMailLink, radarMailSubject, radarSms, radarText, tellDays, tellPaid, tellRefund, tellUser, unlink, botWebhook } from './userbot.ts'
 import { ORDERS_PAUSED_MSG, ordersPaused, proEnabled, setOrdersPaused, setProEnabled } from './flags.ts'
 import { dailyPostOn, lastPosts, POST_HOUR, setDailyPost, testDailyPost } from './community.ts'
 import { COINS } from '../src/terminal/market.ts'
@@ -23,8 +23,9 @@ import { checkToken, cleanRadar, sealToken, type RadarServerEnv, type SealedToke
 import { liveClients, liveSimulate, liveStatus, liveStub, type LagStats, type LiveClient, type LiveEnv, type LiveState } from './livebook.ts'
 import { cubaDate, liveDay, SLOT_MS, type LiveDay } from './livehistory.ts'
 import { addAlert, deleteAlert, latestRates, listAlerts, MAX_ALERTS, stockOf } from './ratealerts.ts'
-import { offerAlertsOn, setOfferAlerts } from './offeralerts.ts'
+import { offerAlertsOn, offerChannels, setOfferAlerts } from './offeralerts.ts'
 import { removeSms, sendCode, smsOn, smsState, smsUser, verifyCode, type SmsEnv } from './sms.ts'
+import { mailOn, mailState, mailUser, removeMail, sendMailCode, verifyMailCode, type MailBinding, type MailEnv } from './mail.ts'
 import { ACCESS_NAME, accessError, accessOf, activeBlocks, blockOf, isActive, liftBlock, setBlock, type AccessLevel, type Block } from './blocks.ts'
 import { BODY_MAX, ctaOf, hideMessages, isSegment, listInbox, markRead, retireMessage, SEGMENTS, segmentAccounts, sendInbox, sentMessages, TITLE_MAX, type InboxEnv } from './inbox.ts'
 import { diagOf, hourKey, logUser, timeline, type DiagEntry, type LogKind, type TimelineFilter, type TimelineRow } from './userlog.ts'
@@ -35,6 +36,9 @@ export interface ProEnv extends AlertEnv {
 	OTP_API_KEY?: string
 	OTP_TOKEN_SECRET?: string
 	SMS_ON?: string
+	// Cloudflare Email Sending: avisos del radar por correo (mail.ts)
+	EMAIL?: MailBinding
+	MAIL_ON?: string
 	// App de comerciante de QvaPay: facturas y quién pagó. Sin ellas no se puede comprar
 	QVAPAY_APP_ID?: string
 	QVAPAY_APP_SECRET?: string
@@ -925,6 +929,7 @@ export async function accountView(db: D1, license: string | null, now: number) {
 		purchases,
 		telegram: await linked(db, l.uuid),
 		sms: (await smsState(db, l.uuid)).phone,
+		mail: (await mailState(db, l.uuid)).email,
 	}
 }
 
@@ -1107,7 +1112,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			t.print = print
 			const license = await deviceAccount(req, db, print, env.PRO_KEY, now)
 			if (!license) return needWho('ver tu cuenta')
-			return json(200, { ...(await accountView(db, license, now)), smsOn: smsOn(env) })
+			return json(200, { ...(await accountView(db, license, now)), smsOn: smsOn(env), mailOn: mailOn(env) })
 		}
 
 		// Ya no se piden devoluciones desde el terminal (los terminales viejos aún tienen el botón)
@@ -1155,13 +1160,14 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 				// El feed dice el uuid de QvaPay del dueño de cada oferta: sale de la cookie que firma el relé con el perfil de QvaPay
 				const who = await readWho(req.headers.get('cookie'), print, env.PRO_KEY!, now)
 				if (b.on && (!who || accountOf(who.username) !== license)) return json(409, { error: 'Vuelve a conectar tu cuenta de QvaPay en este navegador y prueba otra vez' })
-				await setOfferAlerts(db, license, who?.uuid ?? '', !!b.on, now)
-				t.detail = b.on ? 'Activó los avisos de sus ofertas' : 'Quitó los avisos de sus ofertas'
+				const channel = b.channel === 'mail' ? 'mail' : 'tg'
+				await setOfferAlerts(db, license, who?.uuid ?? '', !!b.on, now, channel)
+				t.detail = `${b.on ? 'Activó' : 'Quitó'} los avisos de sus ofertas${channel === 'mail' ? ' por correo' : ''}`
 			} else t.skip = true
 			// Con la tasa de cada mercado y el precio de las acciones de sus avisos
 			const alerts = await listAlerts(db, license)
 			const stockKeys = [...new Set(alerts.map((x) => x.coin).filter((c) => stockOf(c)))]
-			return json(200, { alerts, offers: await offerAlertsOn(db, license), telegram: await linked(db, license), sms: smsOn(env) ? await smsState(db, license) : null, rates: await latestRates(db, [...COINS.map((c) => c.tick), ...stockKeys], now, fetcher), max: MAX_ALERTS })
+			return json(200, { alerts, offers: await offerAlertsOn(db, license), offersMail: (await offerChannels(db, license)).mail, telegram: await linked(db, license), sms: smsOn(env) ? await smsState(db, license, now) : null, mail: mailOn(env) ? await mailState(db, license, now) : null, rates: await latestRates(db, [...COINS.map((c) => c.tick), ...stockKeys], now, fetcher), max: MAX_ALERTS })
 		}
 		// Avisos por SMS (sms.ts): mandar el código al número que pone en «Mi cuenta», comprobarlo y quitar el número.
 		// Solo con Pro activo
@@ -1186,7 +1192,31 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 				t.detail = err ? `Avisos por SMS: código no aceptado (${err})` : 'Avisos por SMS: verificó su número'
 				if (err) return json(400, { error: err })
 			}
-			return json(200, { sms: await smsState(db, license) })
+			return json(200, { sms: await smsState(db, license, now) })
+		}
+		// Avisos por correo (mail.ts): lo mismo que el SMS, con un código que le mandamos al correo. Solo con Pro activo
+		if (route === 'POST /pro/mail/code' || route === 'POST /pro/mail/verify' || route === 'POST /pro/mail/off') {
+			const b = await readBody(req)
+			const print = printOf(b.print)
+			const license = await deviceAccount(req, db, print, env.PRO_KEY, now)
+			Object.assign(t, { kind: 'telegram', print, account: license, detail: 'Avisos por correo' })
+			if (!license) return needWho('recibir avisos')
+			const l = await db.prepare('SELECT expires_at, revoked FROM pro_licenses WHERE uuid = ? AND merged_into IS NULL').bind(license).first<{ expires_at: number; revoked: number }>()
+			if (!l || l.revoked || l.expires_at <= now) return json(403, { error: 'Los avisos por correo son parte de Pro' })
+			const mailEnv = { ...env, DB: db } as MailEnv
+			if (route === 'POST /pro/mail/off') {
+				await removeMail(db, license)
+				t.detail = 'Quitó los avisos por correo'
+			} else if (route === 'POST /pro/mail/code') {
+				const err = await sendMailCode(mailEnv, license, b.email, now)
+				t.detail = err ? `Avisos por correo: no se mandó el código (${err})` : 'Avisos por correo: pidió el código'
+				if (err) return json(400, { error: err })
+			} else {
+				const err = await verifyMailCode(mailEnv, license, b.code, now)
+				t.detail = err ? `Avisos por correo: código no aceptado (${err})` : 'Avisos por correo: verificó su correo'
+				if (err) return json(400, { error: err })
+			}
+			return json(200, { mail: await mailState(db, license, now) })
 		}
 		if (route === 'POST /pro/telegram/webhook') {
 			t.skip = true
@@ -1228,10 +1258,13 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			const sent = b.tg !== false && (await tellUser(env, l.uuid, radarText(hit), radarButton(env, hit), fetcher))
 			// Lo que tomó, también por SMS si puso su teléfono (hay que pagar a tiempo)
 			const texted = hit.kind === 'taken' && b.sms !== false && (await smsUser({ ...env, DB: db } as SmsEnv, l.uuid, radarSms(hit), now, fetcher))
-			// Si no salió por ningún lado (sin chat ni teléfono, o fallaron), no cuenta como mandado
-			if (!sent && !texted) await db.prepare('DELETE FROM pro_radar_sent WHERE license = ? AND offer = ? AND kind = ?').bind(l.uuid, hit.offer, hit.kind).run()
+			// Y por correo, si lo puso
+			const mailed = hit.kind === 'taken' && b.mail !== false && (await mailUser({ ...env, DB: db } as MailEnv, l.uuid, radarMailSubject(hit), radarText(hit), now, radarMailLink(env)))
+			// Si no salió por ningún lado (sin chat, teléfono ni correo, o fallaron), no cuenta como mandado
+			if (!sent && !texted && !mailed) await db.prepare('DELETE FROM pro_radar_sent WHERE license = ? AND offer = ? AND kind = ?').bind(l.uuid, hit.offer, hit.kind).run()
 			t.detail += sent ? ' · enviado por Telegram' : ' · no salió por Telegram (sin chat conectado o Telegram falló)'
 			if (texted) t.detail += ' · y por SMS'
+			if (mailed) t.detail += ' · y por correo'
 			return json(200, { ok: true, sent })
 		}
 

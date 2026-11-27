@@ -144,44 +144,41 @@ async function acctAlerts(d) {
 		.join('')
 	const picked = window.TPStocks?.takePick() ?? null
 	const coin = picked ?? (window.TPStocks?.on ? null : d.alerts.at(-1)?.coin) ?? (window.TPStocks?.on ? `stock:${window.TPStocks.current()}` : state.coin)
+	// Por canal: cómo se conecta y, dentro, qué llega por ahí. Lo del radar se guarda en el radar (módulo Pro)
+	const radar = window.TPProRadar?.channels ? window.TPProRadar : null
+	const ch = radar?.channels() ?? {}
+	const item = (id, on, text, hint = '') => `<label class="check"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} /> ${text}</label>${hint ? `<p class="hint">${hint}</p>` : ''}`
+	const radarItem = (k, text) => (radar ? item(`alR_${k}`, ch[k], text) : '')
+	const codeBox = (k, x, f) => `${
+		x[f.have]
+			? `<div class="acct-tg on"><span>${tl(`acct.${k}On`, { p: esc(x[f.have]) })}</span><button class="link small" id="${k}Off">${tl(`acct.${k}Off`)}</button></div>
+			<button class="link small" id="${k}Change">${tl(`acct.${k}Change`)}</button>`
+			: ''
+	}
+			<div id="${k}Form" ${x[f.have] && !x.pending ? 'hidden' : ''} class="stack tight">
+				<label class="field">${tl(`acct.${k}Addr`)}<input class="input${k === 'sms' ? ' mono' : ''}" id="${k}Addr" ${f.attrs} /></label>
+				<button class="btn block" id="${k}Send" data-wait="${x.retryIn || 0}">${tl(`acct.${k}Send`)}</button>
+				${
+					x.pending
+						? `<p class="hint">${tl(`acct.${k}Pending`, { p: esc(x.pending) })}</p>
+				<label class="field">${tl('acct.smsCode')}<input class="input mono" id="${k}Code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" /></label>
+				<button class="btn primary block" id="${k}Verify">${tl('acct.smsVerify')}</button>`
+						: ''
+				}
+			</div>`
 	$('acctAlerts').innerHTML = `<div class="stack">
 		<section class="sec-box">
 			<p class="sec-box-t">Telegram</p>
 			${
 				d.telegram
 					? `<div class="acct-tg on"><span>${tl('acct.tgOn')}</span><button class="link small" id="tgOff">${tl('acct.tgOff')}</button></div>`
-					: `<p class="notice warn">${tl('acct.tgConnectWarn')}</p><button class="btn block" id="alTg">${tl('acct.tgConnect')}</button>`
+					: `<button class="btn block" id="alTg">${tl('acct.tgConnect')}</button>`
 			}
-			<p class="hint">${tl('acct.tgWhat')}</p>
-		</section>
-		${d.sms ? `<section class="sec-box" id="smsBox">
-			<p class="sec-box-t">SMS</p>
-			${
-				d.sms.phone
-					? `<div class="acct-tg on"><span>${tl('acct.smsOn', { p: esc(d.sms.phone) })}</span><button class="link small" id="smsOff">${tl('acct.smsOff')}</button></div>
-			<button class="link small" id="smsChange">${tl('acct.smsChange')}</button>`
-					: ''
-			}
-			<div id="smsForm" ${d.sms.phone && !d.sms.pending ? 'hidden' : ''} class="stack tight">
-				<label class="field">${tl('acct.smsPhone')}<input class="input mono" id="smsPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+53 5123 4567" maxlength="16" /></label>
-				<button class="btn block" id="smsSend">${tl('acct.smsSend')}</button>
-				${
-					d.sms.pending
-						? `<p class="hint">${tl('acct.smsPending', { p: esc(d.sms.pending) })}</p>
-				<label class="field">${tl('acct.smsCode')}<input class="input mono" id="smsCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" /></label>
-				<button class="btn primary block" id="smsVerify">${tl('acct.smsVerify')}</button>`
-						: ''
-				}
-			</div>
-			<p class="hint">${tl('acct.smsWhat')}</p>
-		</section>` : ''}
-		<section class="sec-box">
-			<p class="sec-box-t">${tl('acct.yourOffers')}</p>
-			<label class="check"><input type="checkbox" id="alOffers" ${d.offers ? 'checked' : ''} /> ${tl('acct.offersCheck')}</label>
-			<p class="hint">${tl('acct.offersHint')}</p>
-		</section>
-		<section class="sec-box">
-			<p class="sec-box-t">${tl('acct.rateAndStocks')}</p>
+			<p class="acct-ch-t">${tl('acct.whatArrives')}</p>
+			${radarItem('tg', tl('acct.radarTg'))}
+			${item('alOffers', d.offers, tl('acct.offersItem'), tl('acct.offersHint'))}
+			<p class="hint">${tl('acct.tgAlways')}</p>
+			<p class="acct-ch-t">${tl('acct.rateAndStocks')}</p>
 		${list ? `<ul class="acct-list">${list}</ul>` : `<p class="muted small">${tl('acct.rateEmpty')}</p>`}
 		${
 			d.alerts.length < d.max
@@ -195,6 +192,29 @@ async function acctAlerts(d) {
 				: `<p class="hint">${tl('acct.maxAlerts', { max: d.max })}</p>`
 		}
 		</section>
+		${
+			d.sms
+				? `<section class="sec-box">
+			<p class="sec-box-t">SMS</p>
+			${codeBox('sms', d.sms, { have: 'phone', attrs: 'type="tel" inputmode="tel" autocomplete="tel" placeholder="+53 5123 4567" maxlength="16"' })}
+			<p class="acct-ch-t">${tl('acct.whatArrives')}</p>
+			${radarItem('sms', tl('acct.radarTaken'))}
+			<p class="hint">${tl('acct.smsWhy')} ${tl('acct.radarDropped')}</p>
+		</section>`
+				: ''
+		}
+		${
+			d.mail
+				? `<section class="sec-box">
+			<p class="sec-box-t">${tl('acct.mailTitle')}</p>
+			${codeBox('mail', d.mail, { have: 'email', attrs: 'type="email" inputmode="email" autocomplete="email" placeholder="tu@correo.com" maxlength="120"' })}
+			<p class="acct-ch-t">${tl('acct.whatArrives')}</p>
+			${radarItem('mail', tl('acct.radarTaken'))}
+			${item('alOffersMail', d.offersMail, tl('acct.offersItem'))}
+			<p class="hint">${tl('acct.radarDropped')} ${tl('acct.mailWhy')}</p>
+		</section>`
+				: ''
+		}
 	</div>`
 	const sync = () => {
 		const c = $('alCoin').value
@@ -205,7 +225,6 @@ async function acctAlerts(d) {
 		$('alPrice').placeholder = r ? fmtP(r) : ''
 	}
 	$('alTg')?.addEventListener('click', acctTelegram)
-	// SMS: pedir el código, verificarlo, quitar el número
 	const sms = async (path, body, ok, btn) => {
 		if (btn) btn.disabled = true
 		try {
@@ -217,10 +236,34 @@ async function acctAlerts(d) {
 			if (btn) btn.disabled = false
 		}
 	}
-	$('smsChange')?.addEventListener('click', () => ($('smsForm').hidden = false))
-	$('smsOff')?.addEventListener('click', () => sms('/pro/sms/off', {}, 'acct.smsRemoved'))
-	$('smsSend')?.addEventListener('click', (e) => (($('smsPhone').value.trim() ? sms('/pro/sms/code', { phone: $('smsPhone').value }, 'acct.smsSent', e.target) : $('smsPhone').focus())))
-	$('smsVerify')?.addEventListener('click', (e) => (($('smsCode').value.trim() ? sms('/pro/sms/verify', { code: $('smsCode').value }, 'acct.smsVerified', e.target) : $('smsCode').focus())))
+	// SMS y correo: pedir el código, verificarlo, quitarlo, cambiarlo
+	for (const [k, field] of [['sms', 'phone'], ['mail', 'email']]) {
+		$(`${k}Change`)?.addEventListener('click', () => ($(`${k}Form`).hidden = false))
+		$(`${k}Off`)?.addEventListener('click', () => sms(`/pro/${k}/off`, {}, `acct.${k}Removed`))
+		$(`${k}Send`)?.addEventListener('click', (e) => ($(`${k}Addr`).value.trim() ? sms(`/pro/${k}/code`, { [field]: $(`${k}Addr`).value }, `acct.${k}Sent`, e.target) : $(`${k}Addr`).focus()))
+		$(`${k}Verify`)?.addEventListener('click', (e) => ($(`${k}Code`).value.trim() ? sms(`/pro/${k}/verify`, { code: $(`${k}Code`).value }, `acct.${k}Verified`, e.target) : $(`${k}Code`).focus()))
+	}
+	// Entre un código y otro hay que esperar: el botón cuenta los segundos (el servidor también lo frena)
+	for (const k of ['sms', 'mail']) {
+		const b = $(`${k}Send`)
+		let left = Number(b?.dataset.wait) || 0
+		if (!b || !left) continue
+		const label = b.textContent
+		const tick = () => {
+			if (!b.isConnected) return clearInterval(t)
+			b.disabled = left > 0
+			b.textContent = left > 0 ? tl('acct.resendIn', { s: left }) : label
+			if (left-- <= 0) clearInterval(t)
+		}
+		const t = setInterval(tick, 1000)
+		tick()
+	}
+	// Lo del radar por cada canal
+	for (const k of ['tg', 'sms', 'mail'])
+		$(`alR_${k}`)?.addEventListener('change', (e) => {
+			radar.setChannel(k, e.target.checked)
+			toast(tl(e.target.checked ? 'acct.radarChOn' : 'acct.radarChOff'))
+		})
 	$('tgOff')?.addEventListener('click', async () => {
 		try {
 			await proFetch('/pro/telegram/unlink', { print: TPPro.print })
@@ -228,6 +271,16 @@ async function acctAlerts(d) {
 			acctAlerts()
 		} catch (e) {
 			toast(e.message, true)
+		}
+	})
+	$('alOffersMail')?.addEventListener('change', async (e) => {
+		const on = e.target.checked
+		try {
+			acctAlerts(await proFetch('/pro/alerts/offers', { print: TPPro.print, on, channel: 'mail' }))
+			toast(tl(on ? 'acct.offersMailOn' : 'acct.offersOff'))
+		} catch (err) {
+			e.target.checked = !on
+			toast(err.message, true)
 		}
 	})
 	$('alOffers').onchange = async (e) => {

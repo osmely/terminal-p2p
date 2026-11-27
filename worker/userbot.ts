@@ -262,7 +262,14 @@ export function radarSms(h: RadarHit) {
 	return h.payBy ? `TerminalP2P: Aviso de Radar, Paga antes de las ${clock12(h.payBy)}` : 'TerminalP2P: Aviso de Radar, Paga a tiempo en Mis operaciones'
 }
 
-export const radarButton = (env: AlertEnv, h: RadarHit) => (h.kind === 'found' ? button('Abrir la oferta', `${appUrl(env)}/#p2p/${h.offer}`) : openApp(env, 'Ver mis operaciones'))
+// El mismo aviso por correo (mail.ts): el asunto ya dice lo urgente; el cuerpo es el de Telegram
+export function radarMailSubject(h: RadarHit) {
+	if (h.side === 'sell') return '⚡ Radar: vendiste una oferta, libera solo cuando veas el pago'
+	return h.payBy ? `⚡ Radar: tomé una oferta por ti · paga antes de las ${clock12(h.payBy)}` : '⚡ Radar: tomé una oferta por ti · paga a tiempo'
+}
+export const radarMailLink = (env: AlertEnv) => ({ text: 'Ver mis operaciones', url: appUrl(env) })
+
+export const radarButton =(env: AlertEnv, h: RadarHit) => (h.kind === 'found' ? button('Abrir la oferta', `${appUrl(env)}/#p2p/${h.offer}`) : openApp(env, 'Ver mis operaciones'))
 
 // ── Lo que el usuario le escribe al bot ──────────────────────────────
 

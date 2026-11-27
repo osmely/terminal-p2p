@@ -53,11 +53,12 @@ test('sms: el número cubano se limpia, se tapa al enseñarlo y el texto va sin 
 test('sms: poner el número, verificarlo con el código y recibir avisos; quitarlo', async () => {
 	const e = env()
 	const otp = fakeOtp()
-	assert.deepEqual(await smsState(e.DB, 'qp:ana'), { phone: null, pending: null })
+	assert.deepEqual(await smsState(e.DB, 'qp:ana', T), { phone: null, pending: null, retryIn: 0 })
 	assert.equal(await sendCode(e, 'qp:ana', 'nada', T, otp.fetcher), 'Pon un móvil cubano: +53 y 8 dígitos (por ejemplo +53 5123 4567)')
 	assert.equal(await sendCode(e, 'qp:ana', '+53 5123 4567', T, otp.fetcher), null)
 	assert.deepEqual(otp.calls[0], { path: '/send', body: { phoneNumber: '+5351234567', expiresInSeconds: 600, digits: 6 }, key: 'APP-x' })
-	assert.deepEqual(await smsState(e.DB, 'qp:ana'), { phone: null, pending: '+53 5•••• 567' })
+	// El botón espera lo que queda del minuto
+	assert.deepEqual(await smsState(e.DB, 'qp:ana', T + 15_000), { phone: null, pending: '+53 5•••• 567', retryIn: 45 })
 	// Sin verificar no le llegan avisos
 	assert.equal(await smsUser(e, 'qp:ana', 'hola', T, otp.fetcher), false)
 	// Otro código enseguida, no
@@ -65,7 +66,7 @@ test('sms: poner el número, verificarlo con el código y recibir avisos; quitar
 	assert.equal(await verifyCode(e, 'qp:ana', '999999', T, otp.fetcher), 'Código incorrecto. Te quedan 4 intentos')
 	assert.equal(await verifyCode(e, 'qp:ana', '123456', T, otp.fetcher), null)
 	assert.deepEqual(otp.calls.at(-1)!.body, { hash: 'h-1', code: '123456' })
-	assert.deepEqual(await smsState(e.DB, 'qp:ana'), { phone: '+53 5•••• 567', pending: null })
+	assert.deepEqual(await smsState(e.DB, 'qp:ana', T + 120_000), { phone: '+53 5•••• 567', pending: null, retryIn: 0 })
 	// El aviso va al número verificado, sin tildes y sin la clave de la app (solo el token secreto)
 	assert.equal(await smsUser(e, 'qp:ana', 'El radar compró', T, otp.fetcher), true)
 	assert.deepEqual(otp.calls.at(-1), { path: '/sms/send', body: { phoneNumber: '+5351234567', message: 'El radar compro' }, key: null })
@@ -73,7 +74,7 @@ test('sms: poner el número, verificarlo con el código y recibir avisos; quitar
 	assert.equal(await smsUser(e, 'qp:beto', 'hola', T, otp.fetcher), false)
 	await removeSms(e.DB, 'qp:ana')
 	assert.equal(await smsUser(e, 'qp:ana', 'hola', T, otp.fetcher), false)
-	assert.deepEqual(await smsState(e.DB, 'qp:ana'), { phone: null, pending: null })
+	assert.deepEqual(await smsState(e.DB, 'qp:ana', T), { phone: null, pending: null, retryIn: 0 })
 })
 
 test('sms: tope de SMS por cuenta y día (códigos y avisos); al otro día vuelve; sin claves no hace nada', async () => {

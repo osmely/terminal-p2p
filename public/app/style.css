@@ -633,6 +633,8 @@ details.opts[open] summary { margin-bottom: 10px; }
 details.sec-box { display: block; }
 .sec-box-t { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .sec-box-h { font-weight: 600; }
+/* «Mi cuenta» → ★ Avisos: dentro de cada canal, lo que llega por él */
+.acct-ch-t { margin: 4px 0 -4px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--text-2); }
 .sec-box .smart-head, .sec-box > .hint { margin: 0; }
 .info-line { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 .info-line svg { flex-shrink: 0; color: var(--accent); }

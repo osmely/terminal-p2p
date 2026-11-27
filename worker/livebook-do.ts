@@ -8,8 +8,7 @@ import { COINS } from '../src/terminal/market.ts'
 import type { CompletedRates, P2POffer } from '../src/qvapay/types.ts'
 import { intentOf } from '../src/terminal/stats.ts'
 import { ACT_KEEP, ALARM_MS, feedRow, LAG_KEEP, lagStats, Book, DEEP_EVERY_MS, DEEP_PAGES, DEEP_TAKE, FEED_IDLE_MS, feedSign, FREE_EVERY_MS, HOUR_MS, LIVE_VERSION, exportPage, importPage, liveActive, POLL_MS, QVAPAY, READS_PER_MIN, RESYNC_MS, sideKey, sseEvents, STREAM_MAX_MS, STREAM_STALL_MS, TAKE, TICKS, type Act, type BookRefs, type BookSnapshot, type FeedEvent, type FeedSample, type LiveEnv, type LiveOffer, type LiveState, type Owner, type Side, type Trade } from './livebook.ts'
-import { NOTICE_MAX_AGE_MS, NOTICES_PER_HOUR, offerNotice, offerWatchers, sendNotice, WATCH_TTL_MS, type Notice } from './offeralerts.ts'
-import type { BotEnv } from './userbot.ts'
+import { deliverNotice, NOTICE_MAX_AGE_MS, NOTICES_PER_HOUR, offerNotice, offerWatchers, WATCH_TTL_MS, type Notice } from './offeralerts.ts'
 import { alertOther, OtherMarkets, saveOther } from './othermarkets.ts'
 import { addCandle, candlePrice, markCandlesFrom, ownRefs, SLOT_MS } from './candles.ts'
 import { notify, type AlertEnv } from './alerts.ts'
@@ -345,7 +344,7 @@ export class LiveBook {
 		)
 	}
 
-	// Si el dueño de la oferta activó los avisos de sus ofertas, se le escribe por Telegram (sin esperar: el libro sigue)
+	// Si el dueño de la oferta activó los avisos de sus ofertas, se le escribe por Telegram y/o correo (sin esperar: el libro sigue)
 	private notice(e: FeedEvent, trade: Trade | null) {
 		const n = offerNotice(e, trade)
 		if (!n || this.noticed.has(n.key)) return
@@ -363,7 +362,7 @@ export class LiveBook {
 		if (sent.length >= NOTICES_PER_HOUR) return
 		sent.push(now)
 		this.noticeTimes.set(license, sent)
-		await sendNotice(this.env as unknown as BotEnv, license, n.text)
+		await deliverNotice(this.env as unknown as Parameters<typeof deliverNotice>[0], license, n.text, now)
 	}
 
 	// Avisos push al dueño de la oferta y a quien la tomó desde el terminal (sin esperar: el libro sigue)
