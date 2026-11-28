@@ -729,6 +729,7 @@ export class LiveBook {
 				this.own = await ownRefs(this.env.DB, now).catch((err) => (console.error(`referencia propia: ${(err as Error).message}`), this.own))
 			}
 			await this.checkPresence(now)
+			this.radar?.keepAlive()
 			const watched = new Set(this.ctx.getWebSockets().flatMap((ws) => (ws.deserializeAttachment() as Sock | null)?.subs ?? []))
 			const feed = this.feedOn(now)
 			for (const coin of COINS.map((c) => c.tick))
