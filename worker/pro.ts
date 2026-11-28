@@ -2435,7 +2435,7 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 	if (view === 'incidencias') return incidentsPage(env, flash, now, url)
 	if (view === 'buzon') return inboxPage(env, flash, now, url)
 	if (view === 'avisos') return alertsPage(env, flash, now)
-	if (view === 'robot') return proPage(env, 'robot', 'Robot', await robotPage(env as never, flash, now))
+	if (view === 'robot') return proPage(env, 'robot', 'Robot', await robotPage(env as never, flash, now, url))
 	if (q) return searchPage(env, flash, now, q, url)
 	return homePage(env, flash, now)
 }
