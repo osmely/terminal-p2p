@@ -2,7 +2,7 @@
 // métricas del P2P, el simulador y Pro (inicio con lo pendiente, pagos, cuentas, informes y registro), con una
 // barra lateral para moverse entre todo
 
-export type AdminTab = 'metrics' | 'sim' | 'live' | 'pro' | 'pro-pagos' | 'pro-cuentas' | 'pro-incidencias' | 'pro-informes' | 'pro-registro' | 'pro-buzon' | 'pro-avisos' | 'robot'
+export type AdminTab = 'metrics' | 'sim' | 'live' | 'pro' | 'pro-pagos' | 'pro-cuentas' | 'pro-incidencias' | 'pro-informes' | 'pro-registro' | 'pro-buzon' | 'pro-avisos'
 
 // Iconos de trazo (24×24), en línea para no depender de nada externo
 const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`
@@ -18,7 +18,6 @@ const ICONS = {
 	bell: icon('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
 	pulse: icon('<path d="M2 12h4l3-8 4 16 3-8h6"/>'),
 	send: icon('<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>'),
-	bot: icon('<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>'),
 }
 
 const NAV: [string, [AdminTab, string, string, string][]][] = [
@@ -28,7 +27,6 @@ const NAV: [string, [AdminTab, string, string, string][]][] = [
 			['metrics', 'Métricas', '/admin/metrics', ICONS.chart],
 			['sim', 'Simulador', '/admin/sim', ICONS.candles],
 			['live', 'En vivo', '/admin/pro?view=envivo', ICONS.pulse],
-			['robot', 'Robot', '/admin/pro?view=robot', ICONS.bot],
 		],
 	],
 	[

@@ -27,7 +27,6 @@
     "lightweight-charts": "^4.2.0",
     "nostr-tools": "2.25.2",
     "typescript": "^7.0.2",
-    "viem": "2.57.17",
     "wrangler": "^4.152.0"
   },
   "allowScripts": {
