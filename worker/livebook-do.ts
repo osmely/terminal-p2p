@@ -121,7 +121,7 @@ export class LiveBook {
 		this.ctx = ctx
 		this.env = env
 		this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
-		this.robot = robotFor(env as never, (p) => ctx.waitUntil(p))
+		this.robot = robotFor(env as never, (p) => ctx.waitUntil(p), (uuid) => this.book.owners.get(uuid))
 		this.radar = radarEngineFor(ctx as never, env as never, {
 			owner: (uuid) => this.book.owners.get(uuid),
 			reference: (coin) => referenceOf(this.done.get(coin)?.data ?? null)?.sell ?? null,
