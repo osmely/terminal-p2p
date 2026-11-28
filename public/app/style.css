@@ -349,7 +349,12 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .filter-wrap { position: relative; }
 .filter-menu { right: 0; top: calc(100% + 6px); width: 250px; display: flex; flex-direction: column; gap: 12px; }
 .filter-menu .link { align-self: flex-start; }
-.book-cols, .lvl { display: grid; grid-template-columns: 1.1fr 0.8fr 0.95fr 1.35fr; gap: 8px; padding: 0 12px; }
+.book-cols, .lvl {
+	/* Los números, del ancho de lo que llevan (en caracteres de la fuente del libro: 12.5px × 0.6): precio hasta 1,140.00,
+	   QUSD y acumulado hasta 123,456. Todo lo demás, para la contraparte */
+	--cw: 7.5px;
+	display: grid; grid-template-columns: calc(var(--cw) * 8.5) calc(var(--cw) * 7.5) calc(var(--cw) * 8) minmax(0, 1fr); gap: 8px; padding: 0 12px;
+}
 .book-cols { font-size: 11px; color: var(--muted); padding-top: 8px; padding-bottom: 6px; }
 .book-cols span:nth-child(2), .book-cols span:nth-child(3) { text-align: right; }
 .area-book .book-side { flex: 1 1 0; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; }
@@ -890,7 +895,7 @@ a.icon-btn { text-decoration: none; }
 
 	/* El libro ocupa la pantalla; el acumulado ya lo dibuja la barra de fondo */
 	.area-book { height: max(460px, calc(100dvh - 128px)); }
-	.book-cols, .lvl { grid-template-columns: 1.1fr 0.85fr 1.4fr; }
+	.book-cols, .lvl { grid-template-columns: calc(var(--cw) * 8.5) calc(var(--cw) * 7.5) minmax(0, 1fr); }
 	.book-cols span:nth-child(3), .lvl .c { display: none; }
 	.lvl { height: 30px; }
 	/* Nombres largos: se recorta el nombre, no la reputación */
