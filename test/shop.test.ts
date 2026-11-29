@@ -362,7 +362,7 @@ test('la tienda abre con el paquete que eligieron en la portada (si se puede com
 	]
 	const checked = (html: string) => /id="pk(\d+)"[^>]*\bchecked\b/.exec(html)?.[1]
 	assert.equal(checked(storeHtml(packs, 4)), '4')
-	assert.match(storeHtml(packs, 4), /Pagar <b id="tot">9\.79<\/b> USD/)
+	assert.match(storeHtml(packs, 4), /<button id="go" >Ir a pagar<\/button>/)
 	// Agotado o que no existe: el primero que se puede comprar
 	assert.equal(checked(storeHtml(packs, 6)), '2')
 	assert.equal(checked(storeHtml(packs, 99)), '2')

@@ -191,17 +191,17 @@ export function storeHtml(packs: Pack[] | null, want = 0) {
 		<label class="lbl" for="phone"><i>2</i>¿A qué número?</label>
 		<div class="tel" id="telbox"><span>+53</span><input type="tel" id="phone" inputmode="numeric" placeholder="5123 4567" autocomplete="tel-national"><s></s></div>
 		<p class="err" id="err"></p>
-		<div class="bar"><button id="go" ${any ? '' : 'disabled'}>${any ? `Pagar <b id="tot">${usd(packs[first].price_usd)}</b> USD` : 'Agotado por ahora'}</button></div></form>
+		<div class="bar"><button id="go" ${any ? '' : 'disabled'}>${any ? 'Ir a pagar' : 'Agotado por ahora'}</button></div></form>
 		<div class="sheet" id="sheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="shT">
 			<h2 id="shT">¿El número está bien?</h2>
 			<div class="big" id="shPhone"></div>
 			<div class="row"><span>Saldo</span><b id="shSaldo"></b></div>
 			<div class="row"><span>Pagas</span><b id="shUsd"></b></div>
 			<p class="hint">Revísalo bien: una recarga enviada no se puede deshacer.</p>
-			<button id="shGo">Sí, pagar</button><button type="button" class="ghost" id="shBack">Corregir</button>
+			<button id="shGo">Sí, ir a pagar</button><button type="button" class="ghost" id="shBack">Corregir</button>
 		</div></div>
 		<script>
-		const $=(i)=>document.getElementById(i),f=$('f'),err=$('err'),go=$('go'),ph=$('phone'),box=$('telbox'),tot=$('tot'),sheet=$('sheet')
+		const $=(i)=>document.getElementById(i),f=$('f'),err=$('err'),go=$('go'),ph=$('phone'),box=$('telbox'),sheet=$('sheet')
 		// Solo cifras; si pegan el número con +53, 53 o 0053 delante, se quita. Se enseña como 5123 4567
 		const digits=(v)=>{let d=String(v).replace(/\\D/g,'');if(d.length>8)d=d.replace(/^(?:00)?53(?=\\d{8}$)/,'');return d}
 		const valid=(d)=>/^5\\d{7}$/.test(d)
@@ -209,27 +209,23 @@ export function storeHtml(packs: Pack[] | null, want = 0) {
 		const check=()=>{const d=digits(ph.value);box.classList.toggle('ok',valid(d));box.classList.toggle('bad',d.length>=8&&!valid(d));return d}
 		// Llegó desde la portada con un paquete elegido: directo al número
 		if(new URLSearchParams(location.search).get('p'))box.scrollIntoView({block:'center'})
-		f.addEventListener('change',e=>{if(e.target.name==='pk'&&tot)tot.textContent=e.target.dataset.usd})
 		ph.addEventListener('input',()=>{const d=digits(ph.value);const v=show(d.slice(0,8));if(ph.value!==v)ph.value=v;err.textContent='';check();if(d.length>8||(d.length===8&&!valid(d)))err.textContent='Los móviles cubanos tienen 8 cifras y empiezan por 5'})
 		ph.addEventListener('blur',()=>{const d=check();if(d&&!valid(d))err.textContent='Los móviles cubanos tienen 8 cifras y empiezan por 5'})
 		f.onsubmit=(e)=>{e.preventDefault();err.textContent=''
 			const d=check();if(!valid(d)){err.textContent=d?'Los móviles cubanos tienen 8 cifras y empiezan por 5':'Pon el número que recibe el saldo';ph.focus();return}
 			const pk=f.querySelector('input[name=pk]:checked');if(!pk)return
-			$('shPhone').textContent='+53 '+show(d);$('shSaldo').textContent=pk.dataset.saldo+' CUP';$('shUsd').textContent=pk.dataset.usd+' USD';$('shGo').textContent='Sí, pagar '+pk.dataset.usd+' USD'
+			$('shPhone').textContent='+53 '+show(d);$('shSaldo').textContent=pk.dataset.saldo+' CUP';$('shUsd').textContent=pk.dataset.usd+' USD'
 			sheet.hidden=false;$('shGo').focus()}
 		$('shBack').onclick=()=>{sheet.hidden=true;ph.focus()}
 		sheet.addEventListener('click',e=>{if(e.target===sheet){sheet.hidden=true}})
-		// «Sí, pagar» abre ya el pago de QvaPay: la pestaña se abre en el mismo toque (si no, el navegador la bloquea) y,
-		// cuando está la factura, va a ella; esta pasa a seguir el pedido. Si la bloqueó igual, el pedido tiene el botón
-		$('shGo').onclick=async()=>{const b=$('shGo');b.disabled=true;b.textContent='Abriendo el pago…'
-			const w=window.open('','_blank')
+		// «Sí, ir a pagar»: crea el pedido y pasa a su página, que tiene el botón del pago de QvaPay
+		$('shGo').onclick=async()=>{const b=$('shGo');b.disabled=true
 			const pk=f.querySelector('input[name=pk]:checked')
 			try{const r=await fetch('/compras/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:'+53'+digits(ph.value)})})
 				const j=await r.json();if(!r.ok)throw new Error(j.error||'Algo falló')
 				try{localStorage.setItem('tp.recarga',JSON.stringify({id:j.id,k:j.key}))}catch{}
-				if(w&&!w.closed)w.location.href=j.url
 				location.href='/compras/p/'+j.id+'?k='+j.key
-			}catch(x){if(w)w.close();sheet.hidden=true;err.textContent=x.message;b.disabled=false;b.textContent='Sí, pagar'}}
+			}catch(x){sheet.hidden=true;err.textContent=x.message;b.disabled=false}}
 		</script>`
 }
 
@@ -237,17 +233,17 @@ export function storeHtml(packs: Pack[] | null, want = 0) {
 // Lo que ve el cliente de su pedido (sin el proveedor ni nada interno)
 function orderState(o: Order) {
 	const step =
-		o.status === 'pending' ? 0 : o.status === 'paid' || o.status === 'published' ? 1 : o.status === 'taken' ? 2 : ['supplier_paid', 'released', 'confirmed', 'complaint'].includes(o.status) ? 3 : 0
+		o.status === 'pending' ? 0 : ['paid', 'published', 'taken'].includes(o.status) ? 1 : ['supplier_paid', 'released', 'confirmed', 'complaint'].includes(o.status) ? 2 : 0
 	const text: Record<string, string> = {
 		pending: 'Esperando tu pago',
-		paid: 'Pagado: buscando quién te mande el saldo',
-		published: 'Pagado: buscando quién te mande el saldo',
-		taken: 'Te están mandando el saldo',
+		paid: 'Pagado: procesando tu recarga',
+		published: 'Pagado: procesando tu recarga',
+		taken: 'Procesando tu recarga',
 		supplier_paid: 'Saldo enviado: revisa tu teléfono',
 		released: 'Saldo enviado',
 		confirmed: 'Listo: confirmaste que te llegó',
 		complaint: 'Lo estamos revisando',
-		refund: 'No hubo quien te lo mandara: te devolvemos el dinero',
+		refund: 'No se pudo enviar: te devolvemos el dinero',
 		refunded: 'Te devolvimos el dinero',
 		expired: 'No se pagó a tiempo',
 		cancelled: 'Cancelado',
@@ -266,21 +262,21 @@ const phoneText = (p: string) => {
 
 export function orderHtml(o: Order, key: string) {
 	const s = orderState(o)
-	const steps = ['Pagado', 'Buscando quién lo mande', 'Mandando el saldo', 'Enviado']
+	const steps = ['Pagando', 'Procesando', 'Enviado']
 	const li = (t: string, i: number, step: number) => {
-		const done = i < step || (i === 3 && step === 3)
+		const done = i < step || (i === 2 && step === 2)
 		return `<li class="${done ? 'done' : i === step ? 'now' : ''}"><i>${done ? '✓' : i + 1}</i>${t}</li>`
 	}
 	return `<h1>Tu recarga</h1><p class="sub">Esta página se actualiza sola. Guarda el enlace.</p>
 		<div class="card sum"><div><b>${fmt(o.saldo)}</b><small>de saldo al ${esc(phoneText(o.phone))}</small></div><span>${usd(o.price_usd)} USD</span></div>
 		<div class="card"><p class="st" id="txt">${esc(s.text)}</p><ol class="steps" id="steps">${steps.map((t, i) => li(t, i, s.step)).join('')}</ol></div>
 		<div id="conf" ${s.canConfirm ? '' : 'hidden'} class="card"><p class="q">¿Te llegó el saldo?</p><div class="two"><button id="yes">Sí, llegó</button><button id="no" class="ghost">No llegó</button></div></div>
-		<div class="bar" id="pay" ${s.invoice ? '' : 'hidden'}><a class="btn" href="${esc(s.invoice ?? '#')}" target="_blank" rel="noopener">Pagar <b>${usd(o.price_usd)}</b> USD con QvaPay</a></div>
+		<div class="bar" id="pay" ${s.invoice ? '' : 'hidden'}><a class="btn" href="${esc(s.invoice ?? '#')}" target="_blank" rel="noopener">Ir a pagar</a></div>
 		<script>
 		const id=${JSON.stringify(o.id)},k=${JSON.stringify(key)},steps=${JSON.stringify(steps)}
 		async function load(){try{const r=await fetch('/compras/p/'+id+'/estado?k='+k);if(!r.ok)return;const s=await r.json()
 			document.getElementById('txt').textContent=s.text
-			document.getElementById('steps').innerHTML=steps.map((t,i)=>{const d=i<s.step||(i===3&&s.step===3);return '<li class="'+(d?'done':i===s.step?'now':'')+'"><i>'+(d?'✓':i+1)+'</i>'+t+'</li>'}).join('')
+			document.getElementById('steps').innerHTML=steps.map((t,i)=>{const d=i<s.step||(i===2&&s.step===2);return '<li class="'+(d?'done':i===s.step?'now':'')+'"><i>'+(d?'✓':i+1)+'</i>'+t+'</li>'}).join('')
 			document.getElementById('pay').hidden=!s.invoice
 			document.getElementById('conf').hidden=!s.canConfirm}catch{}}
 		async function say(got){await fetch('/compras/p/'+id+'/confirmar?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({got})});load()}
