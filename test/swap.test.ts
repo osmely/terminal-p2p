@@ -471,3 +471,13 @@ test('firma en el chat: comprando saluda con la firma; vendiendo la firma va al 
 		signBox.set('tp.chatSign', '0')
 	}
 })
+
+test('calificar desde el terminal: la nota va con el comentario del terminal', async () => {
+	const rates: unknown[] = []
+	const client = { me: async () => ({ uuid: 'me', username: 'yo', balance: 100 }), rate: async (...a: unknown[]) => void rates.push(a) }
+	const acc = { sid: 'sid1', me: await client.me(), client }
+	const broker = new Broker({ accounts: { get: async () => acc } as unknown as AccountStore, market: { wake() {} }, dryRun: false })
+	const res = (await broker.handle(new Request('https://app.terminalp2p.com/api/broker/trade/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Broker': '1' }, body: JSON.stringify({ action: 'rate', offer: 'of1', order: 'o1', rating: 5 }) })))!
+	assert.equal(res.status, 200)
+	assert.deepEqual(rates, [['of1', 'o1', 5, 'Calificado desde Terminal P2P - terminalp2p.com', false]])
+})

@@ -88,6 +88,8 @@ export function chatSignOn() {
 	}
 }
 export const signed = (text: string) => (chatSignOn() ? `${text}\n${CHAT_SIGN}` : text)
+// El comentario de cada calificación que se hace desde el terminal: queda en el perfil de la contraparte
+export const RATE_NOTE = 'Calificado desde Terminal P2P - terminalp2p.com'
 // El saludo al comprar (tomar una venta) y cuando alguien toma tu oferta: solo con la firma puesta
 const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent = false) => {
 	if (!chatSignOn()) return
@@ -974,7 +976,7 @@ export class Broker {
 			}
 			case 'rate': {
 				const rating = Math.min(5, Math.max(1, Math.round(Number(b.rating) || 5)))
-				await c.rate(offer, order, rating, undefined, b.edit === true)
+				await c.rate(offer, order, rating, RATE_NOTE, b.edit === true)
 				return json(200, { ok: true, message: tl('routes.ratingSaved') })
 			}
 		}
