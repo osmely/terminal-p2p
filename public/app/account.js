@@ -39,27 +39,11 @@ function acctSummary() {
 			${stat(tl('acct.p2pFee'), a.gold ? 'GOLD' : pct, fee)}
 		</div>
 		${TPPro.enabled ? `<button class="btn block" id="acctGoPro">${TPPro.active ? tl('pro.daysLeft', { days: daysText(daysLeft()) }) : TPPro.canTrial ? tl('acct.tryFree', { n: proTrialDays }) : '★ Terminal P2P Pro'}</button>` : ''}
-		<section class="sec-box"><label class="check"><input type="checkbox" id="acctSign" ${chatSignOn() ? 'checked' : ''} /> ${tl('acct.chatSign')}</label><p class="hint">${tl('acct.chatSignHint')}</p></section>
 		<p class="hint">${HELP}</p>
 		<p class="hint">${tl('acct.tokenHint')}</p>
 		<button class="btn danger block" id="acctOut">${tl('acct.disconnect')}</button></div>`
 	$('acctGoPro')?.addEventListener('click', () => showAccount('pro'))
 	$('acctOut').onclick = () => $('disconnectBtn')?.click()
-	$('acctSign').onchange = (e) => {
-		try {
-			localStorage.setItem('tp.chatSign', e.target.checked ? '1' : '0')
-		} catch {}
-		toast(tl(e.target.checked ? 'acct.chatSignOn' : 'acct.chatSignOff'))
-	}
-}
-
-// La firma del terminal en el chat de tus operaciones (src/broker/routes.ts la lee de aquí): puesta salvo que la quites
-function chatSignOn() {
-	try {
-		return localStorage.getItem('tp.chatSign') !== '0'
-	} catch {
-		return true
-	}
 }
 
 async function acctPro() {

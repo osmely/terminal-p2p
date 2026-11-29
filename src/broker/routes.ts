@@ -76,8 +76,9 @@ interface Seen {
 }
 
 // Una toma de la orden inteligente o del radar. pay: comprando, a quién pagar, cuánto y hasta cuándo
-// La firma del terminal en el chat de cada operación: una línea al final de lo que el terminal escribe por ti. Se quita
-// en «Mi cuenta» (tp.chatSign = '0', en este navegador). Sin firma, el terminal solo manda lo necesario (tus datos al vender)
+// La firma del terminal en el chat de cada operación: una línea al final de lo que el terminal escribe por ti, siempre
+// (para crecer). tp.chatSign = '0' en el navegador la quita: solo lo usan las pruebas; sin firma, el terminal solo manda
+// lo necesario (tus datos al vender)
 export const CHAT_SIGN = '⚡ Opero con Terminal P2P · terminalp2p.com'
 export function chatSignOn() {
 	try {
