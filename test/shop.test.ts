@@ -316,3 +316,21 @@ test('el móvil de la recarga: solo Cubacel (+53 5…, 8 cifras), escrito como s
 	for (const v of ['', '5123456', '512345678', '61234567', '71234567', '+1 5123 4567', '53 5123', 'abc', '+53 6123 4567', '535123456'])
 		assert.equal(shopPhone(v), null, v)
 })
+
+test('si QvaPay la completa al momento (la vuelta no vio «pagado»), queda liberada y no se atasca en «tomada»', async () => {
+	const { db, d, f, now } = await setup()
+	const { id } = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
+	f.paid.add(id)
+	await tick(d, now)
+	const offer = (await orderOf(db as never, id))!.offer!
+	f.take(offer, 'plaga')
+	await tick(d, now + 60_000)
+	assert.equal((await orderOf(db as never, id))!.status, 'taken')
+	f.offers.get(offer)!.status = 'completed'
+	await tick(d, now + 120_000)
+	const o = (await orderOf(db as never, id))!
+	assert.equal(o.status, 'released')
+	assert.equal(o.supplier, 'plaga')
+	// Nunca se pidió liberar desde la tienda
+	assert.ok(!f.calls.some((c) => c.startsWith('release')))
+})

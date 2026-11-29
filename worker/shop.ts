@@ -494,6 +494,12 @@ export async function tick(d: ShopDeps, now: number) {
 					await db.prepare("UPDATE shop_orders SET status = 'supplier_paid', supplier = COALESCE(?, supplier), supplier_paid_at = ?, updated_at = ? WHERE id = ?").bind(st.peer, now, now, o.id).run()
 					await event(db, o.id, 'supplier_paid', `@${st.peer ?? o.supplier ?? '—'} marcó pagado`, now)
 					await alert(d, o, `@${st.peer ?? o.supplier ?? '—'} dice que mandó ${fmtSaldo(o.saldo)} de saldo al ${o.phone}.${cfg.release === 'manual' ? ' <b>Revisa y libera.</b>' : ''}`)
+				} else if (st.status === 'completed') {
+					// Se completó sin pasar por «marcó pagado» a la vista de la tienda (la vuelta no llegó a verlo: QvaPay la
+					// cerró al momento, o alguien la liberó desde la cuenta de la tienda)
+					await db.prepare("UPDATE shop_orders SET status = 'released', supplier = COALESCE(?, supplier), supplier_paid_at = COALESCE(supplier_paid_at, ?), released_at = ?, updated_at = ? WHERE id = ?").bind(st.peer, now, now, now, o.id).run()
+					await event(db, o.id, 'released', `Completada en QvaPay sin liberarla desde el panel (@${st.peer ?? o.supplier ?? '—'} la marcó pagada)`, now)
+					await alert(d, o, `el pedido de ${fmtSaldo(o.saldo)} de saldo al ${o.phone} se completó en QvaPay sin liberarlo desde el panel.`)
 				} else if (st.status === 'processing' && o.status === 'published') {
 					await db.prepare("UPDATE shop_orders SET status = 'taken', supplier = ?, assigned_at = ?, updated_at = ? WHERE id = ?").bind(st.peer, now, now, o.id).run()
 					await event(db, o.id, 'taken', `La tomó @${st.peer ?? '—'}`, now)
