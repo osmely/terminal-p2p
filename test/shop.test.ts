@@ -199,7 +199,7 @@ test('nunca se cancela con alguien dentro (abriría una disputa); publicada sí'
 
 test('modo automático: libera al confirmar el cliente o al pasar el tiempo; con queja, no', async () => {
 	const { db, d, f, now } = await setup()
-	await saveConfig(db as never, { ...(await loadConfig(db as never)), release: 'auto', autoReleaseMin: 5 }, now)
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), release: 'auto', autoReleaseMin: 5, maxOffers: 5 }, now)
 	const a = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
 	const b = await createOrder(d, P1000, '52224444', 'https://terminalp2p.com', now)
 	const c = await createOrder(d, P1000, '52225555', 'https://terminalp2p.com', now)
