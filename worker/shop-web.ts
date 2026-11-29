@@ -1,26 +1,12 @@
 // La tienda de recargas hacia fuera: la página pública (terminalp2p.com/recargas) y la de cada pedido, el aviso de pago de
-// QvaPay, lo que pide el terminal de cada proveedor (/shop/…) y la vuelta de cada minuto. La lógica está en shop.ts
+// QvaPay y la vuelta de cada minuto. La lógica está en shop.ts
 import { QvaPayClient } from '../src/qvapay/client.ts'
-import { ntfyUser } from './ntfy.ts'
-import { readWho } from './session.ts'
-import { addSupply, availability, cantDo, confirm, createOrder, joinSupplier, loadConfig, orderOf, setSupply, ShopError, supplierView, tick, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
-import { tellUser } from './userbot.ts'
+import { availability, confirm, createOrder, loadConfig, orderOf, ShopError, tick, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
 
-export interface ShopWebEnv extends ShopEnv {
-	PRO_KEY?: string
-	NTFY?: unknown
-	NTFY_ON?: string
-}
+export type ShopWebEnv = ShopEnv
 
 export function shopDeps(env: ShopWebEnv): ShopDeps {
-	return {
-		env,
-		qp: env.SHOP_QP_TOKEN ? (new QvaPayClient({ token: env.SHOP_QP_TOKEN, dryRun: false }) as never) : null,
-		tell: async (username, text) => {
-			const license = `qp:${username.toLowerCase()}`
-			await Promise.all([tellUser(env as never, license, text).catch(() => false), ntfyUser(env as never, license, text, Date.now(), { kind: 'found', priority: 5 }).catch(() => false)])
-		},
-	}
+	return { env, qp: env.SHOP_QP_TOKEN ? (new QvaPayClient({ token: env.SHOP_QP_TOKEN, dryRun: false }) as never) : null }
 }
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -42,41 +28,6 @@ async function softTick(env: ShopWebEnv, now: number) {
 export async function shopCron(env: ShopWebEnv, now: number) {
 	tickAt = now
 	await tick(shopDeps(env), now)
-}
-
-// ── Lo que pide el terminal del proveedor (/shop/…) ───────────────────
-
-export async function shopSupplierApi(req: Request, url: URL, env: ShopWebEnv): Promise<Response | null> {
-	if (!url.pathname.startsWith('/shop/') || req.method !== 'POST') return null
-	const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
-	const now = Date.now()
-	const who = env.PRO_KEY ? await readWho(req.headers.get('cookie'), String(b.print ?? ''), env.PRO_KEY, now) : null
-	if (!who) return json(403, { error: 'Conecta tu cuenta de QvaPay en el terminal', code: 'TP_WHO' })
-	const d = shopDeps(env)
-	try {
-		switch (url.pathname) {
-			case '/shop/me':
-				return json(200, await supplierView(env.DB, who.username, now))
-			case '/shop/join':
-				await joinSupplier(env.DB, who, b.line, now)
-				return json(200, { ok: true, message: 'Solicitud enviada: te avisaremos cuando te aprueben' })
-			case '/shop/supply':
-				await addSupply(d, who, b.offer, b.package, now)
-				return json(200, { ok: true, message: 'Paquete activo en la tienda' })
-			case '/shop/stop':
-				await setSupply(env.DB, who, b.offer, 'stopped', now)
-				return json(200, { ok: true, message: 'Paquete quitado de la tienda' })
-			case '/shop/resume':
-				await setSupply(env.DB, who, b.offer, 'active', now)
-				return json(200, { ok: true, message: 'Paquete activo otra vez' })
-			case '/shop/cantdo':
-				await cantDo(d, who, b.order, now)
-				return json(200, { ok: true, message: 'Avisado: el pedido pasa a otro proveedor' })
-		}
-		return json(404, { error: 'No existe' })
-	} catch (err) {
-		return fail(err)
-	}
 }
 
 // ── El aviso de pago de QvaPay ────────────────────────────────────────
@@ -187,11 +138,12 @@ async function storePage(env: ShopWebEnv, d: ShopDeps) {
 // Lo que ve el cliente de su pedido (sin el proveedor ni nada interno)
 function orderState(o: Order) {
 	const step =
-		o.status === 'pending' ? 0 : o.status === 'paid' ? 1 : o.status === 'assigned' ? 2 : ['supplier_paid', 'released', 'confirmed', 'complaint'].includes(o.status) ? 3 : 0
+		o.status === 'pending' ? 0 : o.status === 'paid' || o.status === 'published' ? 1 : o.status === 'taken' ? 2 : ['supplier_paid', 'released', 'confirmed', 'complaint'].includes(o.status) ? 3 : 0
 	const text: Record<string, string> = {
 		pending: 'Esperando tu pago',
 		paid: 'Pagado: buscando quién te mande el saldo',
-		assigned: 'Te están mandando el saldo',
+		published: 'Pagado: buscando quién te mande el saldo',
+		taken: 'Te están mandando el saldo',
 		supplier_paid: 'Saldo enviado: revisa tu teléfono',
 		released: 'Saldo enviado',
 		confirmed: 'Listo: confirmaste que te llegó',
@@ -201,7 +153,7 @@ function orderState(o: Order) {
 		expired: 'No se pagó a tiempo',
 		cancelled: 'Cancelado',
 	}
-	return { status: o.status, step, text: text[o.status] ?? o.status, canConfirm: ['supplier_paid', 'released'].includes(o.status) && !o.confirmed_at, invoice: o.status === 'pending' ? o.invoice_url : null }
+	return { status: o.status, step, text: text[o.status] ?? o.status, canConfirm: ['supplier_paid', 'released', 'taken'].includes(o.status) && !o.confirmed_at, invoice: o.status === 'pending' ? o.invoice_url : null }
 }
 
 function orderPage(o: Order, key: string) {

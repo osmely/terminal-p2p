@@ -1393,11 +1393,3 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 .ntfy-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 .ntfy-steps code { word-break: break-all; font-size: 12.5px; }
 
-/* Tienda de saldo (Mi cuenta → Tienda) */
-.shop-packs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.shop-pack { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.shop-pack:last-child { border-bottom: 0; }
-.shop-pack small { display: block; margin-top: 2px; }
-.shop-pack > div:last-child { display: flex; gap: 6px; flex: none; }
-.shop-order { border-color: var(--accent); }
-.row-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }

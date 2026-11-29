@@ -13,7 +13,7 @@ import { GROWTH_CSS, GROWTH_JS, growthHtml, loadGrowth } from './growth.ts'
 import { collect, inCuba, isCoin, query, RANGES, withoutPro, type RatesData } from './rates.ts'
 import { RELAY_PREFIX, relay } from './relay.ts'
 import { clientIp, readWho, tokenPrint, whoCookie } from './session.ts'
-import { shopCron, shopPages, shopSupplierApi, shopWebhook, type ShopWebEnv } from './shop-web.ts'
+import { shopCron, shopPages, shopWebhook, type ShopWebEnv } from './shop-web.ts'
 import { cleanupLog, hourKey, logUser } from './userlog.ts'
 import { accessOf, profileAccess, relayAccess } from './blocks.ts'
 import { cleanupIncidents, relayIncident } from './incidents.ts'
@@ -234,15 +234,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		return Response.redirect(`${app}/?de=oferta#p2p/${shared[1].toLowerCase()}`, 302)
 	}
 	// Plan Pro, en el dominio del terminal. Pedir facturas tiene tope
-	// Tienda de recargas: el aviso de pago de QvaPay, la página pública (en la web) y lo que pide el terminal del proveedor
+	// Tienda de recargas: el aviso de pago de QvaPay y la página pública (en la web)
 	if (url.pathname === '/api/shop/webhook' && req.method === 'POST') return secure(await shopWebhook(req, env as unknown as ShopWebEnv, (p) => ctx.waitUntil(p)))
 	if (folderFor(url.hostname) === 'site' && (url.pathname === '/recargas' || url.pathname.startsWith('/recargas/'))) {
 		const r = await shopPages(req, url, env as unknown as ShopWebEnv)
-		if (r) return secure(r)
-	}
-	if (folderFor(url.hostname) === 'app' && url.pathname.startsWith('/shop/')) {
-		if (!(await underLimit(env.STATUS_LIMIT, req))) return secure(jsonError(429, 'Demasiadas consultas seguidas: espera un minuto'))
-		const r = await shopSupplierApi(req, url, env as unknown as ShopWebEnv)
 		if (r) return secure(r)
 	}
 	if (folderFor(url.hostname) === 'app' && (url.pathname.startsWith('/pro/') || url.pathname === '/api/pro/webhook')) {

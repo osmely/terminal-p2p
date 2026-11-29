@@ -1,10 +1,10 @@
-// La tienda de recargas con un QvaPay de mentira: qué se vende, cómo se asigna, plazos, pasar a otro, liberar y quejas
+// La tienda de recargas con un QvaPay de mentira: qué se vende, la oferta que publica, quién la toma, liberar, quejas
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import type { P2POffer } from '../src/qvapay/types.ts'
-import { addSupply, adminAction, assign, availability, cantDo, confirm, createOrder, DEFAULTS, joinSupplier, loadConfig, orderOf, saveConfig, savePackage, setSupplierStatus, setSupply, supplierView, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import type { CreateOfferBody, P2POffer } from '../src/qvapay/types.ts'
+import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, loadConfig, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
 
 function memD1() {
 	const db = new DatabaseSync(':memory:')
@@ -18,27 +18,29 @@ function memD1() {
 	return { prepare: (sql: string) => stmt(sql) }
 }
 
-// QvaPay de mentira: ofertas de proveedores (fijas, «doy saldo, pido QUSD»), facturas y lo que hace la tienda
-function fakeQp() {
+// QvaPay de mentira: la cuenta de la tienda (saldo), sus ofertas y las facturas
+function fakeQp(balance = 100) {
 	const offers = new Map<string, P2POffer>()
 	const calls: string[] = []
+	const created: CreateOfferBody[] = []
 	const paid = new Set<string>()
+	const store = { balance }
+	let n = 0
 	const qp: ShopQp = {
-		getOffer: async (u) => {
-			const o = offers.get(u)
-			if (!o) throw new Error('404')
-			return structuredClone(o)
+		me: async () => ({ uuid: 'tienda', username: 'tienda', balance: store.balance }),
+		createOffer: async (b) => {
+			if (store.balance < b.amount) throw new Error('400 BAD_REQUEST: Saldo insuficiente')
+			store.balance -= b.amount
+			created.push(b)
+			const uuid = `of-${++n}`
+			calls.push(`create ${uuid}`)
+			offers.set(uuid, { uuid, type: b.type, coin: b.coin, amount: b.amount, receive: b.receive, status: 'open', offer_kind: 'fixed' } as P2POffer)
+			return { p2p: { uuid } }
 		},
-		applyOffer: async (u) => {
-			calls.push(`apply ${u}`)
-			const o = offers.get(u)!
-			if (o.status !== 'open') throw new Error('CONFLICT')
-			o.status = 'processing'
-			return { order: null }
-		},
+		getOffer: async (u) => structuredClone(offers.get(u)!),
 		cancelOrder: async (u) => {
 			calls.push(`cancel ${u}`)
-			offers.get(u)!.status = 'open'
+			offers.get(u)!.status = 'cancelled'
 			return {}
 		},
 		markReceived: async (u) => {
@@ -46,244 +48,172 @@ function fakeQp() {
 			offers.get(u)!.status = 'completed'
 			return {}
 		},
-		sendChat: async (u, m) => void calls.push(`chat ${u} ${m.split('\n')[0]}`),
 		getChat: async () => [],
 	}
-	const offer = (uuid: string, user: string, qusd = 18.87, saldo = 5000) =>
-		offers.set(uuid, { uuid, type: 'buy', coin: 'ETECSA', amount: qusd, receive: saldo, status: 'open', offer_kind: 'fixed', private: true, User: { uuid: `u-${user}`, username: user } } as P2POffer)
-	// Las facturas: create_invoice y la consulta de la transacción
 	const fetcher = (async (url: string, init: RequestInit) => {
 		if (url.endsWith('/v2/create_invoice')) {
 			const b = JSON.parse(String(init.body))
 			calls.push(`invoice ${b.amount} ${b.webhook}`)
 			return Response.json({ transaction_uuid: `inv-${b.remote_id}`, url: `https://qvapay.com/invoice/${b.remote_id}` })
 		}
-		const inv = decodeURIComponent(url.split('/v2/transactions/')[1])
-		const id = inv.replace('inv-', '')
-		return Response.json({ transaction: paid.has(id) ? { status: 'paid', amount: 20.99, remote_id: id, PaidBy: { username: 'cliente' } } : { status: 'pending' } })
+		const id = decodeURIComponent(url.split('/v2/transactions/')[1]).replace('inv-', '')
+		return Response.json({ transaction: paid.has(id) ? { status: 'paid', amount: 99, remote_id: id, PaidBy: { username: 'cliente' } } : { status: 'pending' } })
 	}) as typeof fetch
-	return { qp, calls, offers, offer, paid, fetcher }
+	// Alguien toma la oferta, la marca pagada o se va
+	const take = (u: string, who = 'pepe') => Object.assign(offers.get(u)!, { status: 'processing', Peer: { uuid: `u-${who}`, username: who } })
+	return { qp, calls, created, offers, paid, fetcher, store, take }
 }
 
-async function setup(o: { online?: string[] | null } = {}) {
+async function setup(balance = 100) {
 	const db = memD1()
 	const now = Date.now()
-	const f = fakeQp()
-	const told: string[] = []
-	const d: ShopDeps = {
-		env: { DB: db as never, QVAPAY_APP_ID: 'app', QVAPAY_APP_SECRET: 'secret' },
-		qp: f.qp,
-		fetcher: f.fetcher,
-		online: async () => (o.online === null ? null : new Set(o.online ?? ['ana', 'beto'])),
-		tell: async (u, t) => void told.push(`${u}: ${t.split('\n')[0]}`),
-	}
-	// Sin los paquetes de partida de la migración: los de la prueba, con números conocidos
+	const f = fakeQp(balance)
+	const d: ShopDeps = { env: { DB: db as never, QVAPAY_APP_ID: 'app', QVAPAY_APP_SECRET: 'secret' }, qp: f.qp, fetcher: f.fetcher }
 	await db.prepare('DELETE FROM shop_packages').run()
 	await db.prepare("DELETE FROM sqlite_sequence WHERE name = 'shop_packages'").run()
 	await saveConfig(db as never, { ...DEFAULTS, on: true }, now)
-	await savePackage(db as never, { saldo: 5000, price_usd: 20.99, pay_qusd: 18.87 }, now)
-	await savePackage(db as never, { saldo: 1000, price_usd: 5.49, pay_qusd: 3.77 }, now)
-	for (const u of ['ana', 'beto']) {
-		await joinSupplier(db as never, { username: u, uuid: `u-${u}` }, '+53 5123 4567', now)
-		await setSupplierStatus(db as never, u, 'approved', now)
-	}
-	return { db, d, f, told, now }
+	await savePackage(db as never, { saldo: 5000, price_usd: 21.99 }, now)
+	await savePackage(db as never, { saldo: 1000, price_usd: 4.49 }, now)
+	return { db, d, f, now }
 }
-const pkg5000 = 1
+const P5000 = 1
+const P1000 = 2
 
-test('proveedores: piden entrar, se aprueban y solo registran ofertas suyas, del paquete y abiertas', async () => {
+test('la configuración: requisitos que acepta QvaPay y lo que paga la tienda', () => {
+	assert.equal(typeof cleanConfig({ minOps: '30' }, DEFAULTS), 'string')
+	assert.equal(typeof cleanConfig({ payRate: '1000' }, DEFAULTS), 'string')
+	const c = cleanConfig({ minOps: '50', minRating: '4', minDays: '0', payRate: '285' }, DEFAULTS)
+	assert.deepEqual(c, { ...DEFAULTS, minOps: 50, minRating: 4, minDays: 0, payRate: 285 })
+	// 5,000 a 280 de saldo por QUSD: 17.86 (redondeado arriba)
+	assert.equal(payOf(5000, DEFAULTS), 17.86)
+})
+
+test('solo se vende lo que la tienda puede pagar', async () => {
+	const { d, now } = await setup(10)
+	const av = await availability(d, now, true)
+	// Con 10 QUSD: el de 1,000 (3.58) sí, el de 5,000 (17.86) no
+	assert.deepEqual(av.map((p) => [p.saldo, p.pay_qusd, p.available]), [[1000, 3.58, 1], [5000, 17.86, 0]])
+	await assert.rejects(createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now), /agotó/)
+	await assert.rejects(createOrder(d, P1000, '123', 'https://terminalp2p.com', now), /móvil cubano/)
+})
+
+test('un pedido de principio a fin: factura, pago, oferta con el número, la toman, la pagan, liberar a mano y confirmar', async () => {
 	const { db, d, f, now } = await setup()
-	await joinSupplier(db as never, { username: 'nuevo', uuid: 'u-nuevo' }, '55555555', now)
-	f.offer('of-n', 'nuevo')
-	await assert.rejects(addSupply(d, { username: 'nuevo' }, 'of-n'.padEnd(36, '0'), pkg5000, now), /aprobado/)
-	await assert.rejects(joinSupplier(db as never, { username: 'x', uuid: 'u' }, '123', now), /línea/)
-	const id = '11111111-1111-1111-1111-111111111111'
-	f.offer(id, 'beto')
-	await assert.rejects(addSupply(d, { username: 'ana' }, id, pkg5000, now), /no es tuya/)
-	f.offer(id, 'ana', 18, 5000)
-	await assert.rejects(addSupply(d, { username: 'ana' }, id, pkg5000, now), /monto o el precio/)
-	f.offer(id, 'ana')
-	await addSupply(d, { username: 'ana' }, id, pkg5000, now)
-	const v = await supplierView(db as never, 'ana', now)
-	assert.deepEqual(v.supply.map((s) => s.status), ['active'])
-	assert.equal(v.supplier?.status, 'approved')
-	// Su terminal crea la oferta con estos datos
-	assert.deepEqual(v.packages.find((p) => p.id === pkg5000)?.terms, { type: 'buy', coin: 'ETECSA', amount: 18.87, price: 5000 / 18.87, receive: 5000 })
-})
-
-const A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-const B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
-
-test('la tienda solo vende lo que hay: paquetes con proveedor conectado y con hueco', async () => {
-	const { d, f, now } = await setup({ online: ['ana'] })
-	f.offer(A, 'ana')
-	f.offer(B, 'beto')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	await addSupply(d, { username: 'beto' }, B, pkg5000, now)
-	const av = await availability(d)
-	// beto no está conectado: solo cuenta la de ana. El de 1,000 no lo tiene nadie
-	assert.deepEqual(av.map((p) => [p.saldo, p.available]), [[1000, 0], [5000, 1]])
-	await assert.rejects(createOrder(d, 2, '+53 5000 0000', 'https://terminalp2p.com', now), /agotó/)
-	await assert.rejects(createOrder(d, pkg5000, '123', 'https://terminalp2p.com', now), /móvil cubano/)
-})
-
-test('un pedido de principio a fin: factura, pago, asignación con el número por el chat, pagado, liberar a mano y confirmar', async () => {
-	const { db, d, f, told, now } = await setup()
-	f.offer(A, 'ana')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	const { id, key, url } = await createOrder(d, pkg5000, '5 222 3333', 'http://terminalp2p.com', now)
-	assert.match(url, /invoice/)
-	// El aviso de pago va por https
-	assert.ok(f.calls.includes('invoice 20.99 https://terminalp2p.com/api/shop/webhook'))
-	// Sin pagar no pasa nada
+	const { id, key } = await createOrder(d, P5000, '5 222 3333', 'http://terminalp2p.com', now)
+	assert.ok(f.calls.includes('invoice 21.99 https://terminalp2p.com/api/shop/webhook'))
 	await tick(d, now + 60_000)
 	assert.equal((await orderOf(db as never, id))!.status, 'pending')
 	f.paid.add(id)
 	await tick(d, now + 120_000)
 	let o = (await orderOf(db as never, id))!
-	assert.equal(o.status, 'assigned')
-	assert.equal(o.supplier, 'ana')
-	assert.ok(f.calls.includes(`apply ${A}`))
-	assert.ok(f.calls.includes(`chat ${A} Hola. Pedido de la tienda de Terminal P2P: manda 5,000 de saldo al +5352223333.`))
-	assert.match(told[0], /^ana: 🛒 <b>Pedido de la tienda<\/b>/)
-	// El proveedor ve su pedido con el número y hasta cuándo tiene
-	const v = await supplierView(db as never, 'ana', now)
-	assert.equal(v.orders[0].phone, '+5352223333')
-	assert.ok(v.orders[0].until)
-	// Marca pagado en QvaPay
-	f.offers.get(A)!.status = 'paid'
+	assert.equal(o.status, 'published')
+	// La oferta: doy QUSD, pido saldo, con el número del cliente (8 dígitos), con requisitos, pública y fija
+	assert.deepEqual(f.created[0], {
+		type: 'sell',
+		coin: 'ETECSA',
+		amount: 17.86,
+		receive: 5000,
+		details: [{ name: 'Celular', value: '52223333' }],
+		offer_kind: 'fixed',
+		requirements: { min_completed: 25, min_rating: 4.5, min_account_days: 30 },
+		private: 0,
+		idempotency_key: `tp-${id}`,
+	})
+	f.take(o.offer!)
 	await tick(d, now + 180_000)
 	o = (await orderOf(db as never, id))!
-	assert.equal(o.status, 'supplier_paid')
-	// Modo manual: pasa el tiempo y no se libera solo
+	assert.equal(o.status, 'taken')
+	assert.equal(o.supplier, 'pepe')
+	f.offers.get(o.offer!)!.status = 'paid'
+	await tick(d, now + 240_000)
+	assert.equal((await orderOf(db as never, id))!.status, 'supplier_paid')
+	// Manual: no se libera solo
 	await tick(d, now + 10 * 3600_000)
 	assert.equal((await orderOf(db as never, id))!.status, 'supplier_paid')
-	await adminAction(d, id, 'release', '', now + 10 * 3600_000)
-	assert.ok(f.calls.includes(`release ${A}`))
-	assert.equal((await orderOf(db as never, id))!.status, 'released')
-	await assert.rejects(confirm(d, id, 'mala', true, now), /No encuentro/)
+	await adminAction(d, id, 'release', '', now)
+	assert.ok(f.calls.includes(`release ${o.offer}`))
 	await confirm(d, id, key, true, now)
 	assert.equal((await orderOf(db as never, id))!.status, 'confirmed')
 })
 
-test('si el proveedor no cumple a tiempo o dice que no puede, la tienda cancela y lo pasa a otro', async () => {
+test('si quien la tomó se va sin pagar, vuelve a estar publicada', async () => {
 	const { db, d, f, now } = await setup()
-	f.offer(A, 'ana')
-	f.offer(B, 'beto')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	await addSupply(d, { username: 'beto' }, B, pkg5000, now + 1)
-	const { id } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
+	const { id } = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
 	f.paid.add(id)
 	await tick(d, now)
-	const first = (await orderOf(db as never, id))!.supplier!
-	const other = first === 'ana' ? 'beto' : 'ana'
-	// Dice que no puede: se cancela (sin disputa) y pasa al otro
-	await cantDo(d, { username: first }, id, now + 60_000)
-	let o = (await orderOf(db as never, id))!
-	assert.equal(o.supplier, other)
-	assert.ok(f.calls.some((c) => c.startsWith('cancel ')))
-	// El otro tampoco cumple en el plazo: vuelve a buscar, y como los dos ya fallaron, se queda esperando
-	await tick(d, now + 60_000 + 11 * 60_000)
-	o = (await orderOf(db as never, id))!
-	assert.equal(o.status, 'paid')
-	assert.deepEqual(o.tried.split(',').sort(), ['ana', 'beto'])
-	// Pasado el tiempo de espera sin proveedor: para devolver
-	await tick(d, now + 60 * 60_000)
-	assert.equal((await orderOf(db as never, id))!.status, 'refund')
-	// Sus paquetes quedan pausados hasta que ellos los reactiven
-	const v = await supplierView(db as never, first, now)
-	assert.equal(v.supply[0].status, 'paused')
-	await setSupply(db as never, { username: first }, first === 'ana' ? A : B, 'active', now)
-	await adminAction(d, id, 'retry', '', now + 61 * 60_000)
-	assert.equal((await orderOf(db as never, id))!.status, 'assigned')
-})
-
-test('el proveedor puede quitar su paquete solo antes de que la tienda lo tome', async () => {
-	const { db, d, f, now } = await setup()
-	f.offer(A, 'ana')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	const { id } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
-	f.paid.add(id)
-	await tick(d, now)
-	await assert.rejects(setSupply(db as never, { username: 'ana' }, A, 'stopped', now), /ya lo tomó la tienda/)
-})
-
-test('queja del cliente: no se libera solo y se avisa; y nunca se cancela lo que el proveedor ya marcó pagado', async () => {
-	const { db, d, f, now } = await setup()
-	await saveConfig(db as never, { ...(await loadConfig(db as never)), release: 'auto', autoReleaseMin: 5 }, now)
-	f.offer(A, 'ana')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	const { id, key } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
-	f.paid.add(id)
-	await tick(d, now)
-	f.offers.get(A)!.status = 'paid'
+	const offer = (await orderOf(db as never, id))!.offer!
+	f.take(offer, 'tramposo')
 	await tick(d, now + 60_000)
-	await assert.rejects(adminAction(d, id, 'cancel', '', now), /ya marcó pagado/)
-	await assert.rejects(adminAction(d, id, 'reassign', '', now), /ya marcó pagado/)
-	await confirm(d, id, key, false, now + 70_000)
-	assert.equal((await orderOf(db as never, id))!.status, 'complaint')
-	await tick(d, now + 3600_000)
-	assert.equal(f.calls.filter((c) => c.startsWith('release')).length, 0)
+	Object.assign(f.offers.get(offer)!, { status: 'open', Peer: null })
+	await tick(d, now + 120_000)
+	const o = (await orderOf(db as never, id))!
+	assert.equal(o.status, 'published')
+	assert.equal(o.tried, 'tramposo')
 })
 
-test('modo automático: libera cuando el cliente confirma, o al pasar el tiempo sin queja', async () => {
+test('si nadie la toma a tiempo, se quita y queda para devolver; y se puede publicar otra vez', async () => {
 	const { db, d, f, now } = await setup()
-	await saveConfig(db as never, { ...(await loadConfig(db as never)), release: 'auto', autoReleaseMin: 5 }, now)
-	f.offer(A, 'ana')
-	f.offer(B, 'beto')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	await addSupply(d, { username: 'beto' }, B, pkg5000, now + 1)
-	const one = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
-	const two = await createOrder(d, pkg5000, '52224444', 'https://terminalp2p.com', now)
+	const { id } = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
+	f.paid.add(id)
+	await tick(d, now)
+	const offer = (await orderOf(db as never, id))!.offer!
+	await tick(d, now + 31 * 60_000)
+	assert.equal((await orderOf(db as never, id))!.status, 'refund')
+	assert.ok(f.calls.includes(`cancel ${offer}`))
+	await adminAction(d, id, 'retry', '', now + 32 * 60_000)
+	const o = (await orderOf(db as never, id))!
+	assert.equal(o.status, 'published')
+	assert.notEqual(o.offer, offer)
+})
+
+test('sin saldo en la tienda al publicar: el pedido espera y se avisa una sola vez', async () => {
+	const { db, d, f, now } = await setup()
+	const { id } = await createOrder(d, P5000, '52223333', 'https://terminalp2p.com', now)
+	f.store.balance = 1
+	f.paid.add(id)
+	await tick(d, now)
+	await tick(d, now + 60_000)
+	assert.equal((await orderOf(db as never, id))!.status, 'paid')
+	const warned = (await db.prepare("SELECT COUNT(*) AS n FROM shop_events WHERE order_id = ? AND kind = 'no-balance'").bind(id).first()) as { n: number }
+	assert.equal(warned.n, 1)
+	// Con saldo, se publica
+	f.store.balance = 50
+	await tick(d, now + 120_000)
+	assert.equal((await orderOf(db as never, id))!.status, 'published')
+})
+
+test('nunca se cancela con alguien dentro (abriría una disputa); publicada sí', async () => {
+	const { db, d, f, now } = await setup()
+	const one = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
+	const two = await createOrder(d, P1000, '52224444', 'https://terminalp2p.com', now)
 	f.paid.add(one.id)
 	f.paid.add(two.id)
 	await tick(d, now)
-	for (const o of [A, B]) f.offers.get(o)!.status = 'paid'
+	f.take((await orderOf(db as never, one.id))!.offer!)
 	await tick(d, now + 60_000)
-	await confirm(d, one.id, one.key, true, now + 70_000)
-	assert.equal((await orderOf(db as never, one.id))!.status, 'confirmed')
-	await tick(d, now + 60_000 + 6 * 60_000)
-	assert.equal((await orderOf(db as never, two.id))!.status, 'released')
+	await assert.rejects(adminAction(d, one.id, 'cancel', '', now), /tomó/)
+	await adminAction(d, two.id, 'cancel', '', now)
+	assert.equal((await orderOf(db as never, two.id))!.status, 'refund')
 })
 
-test('sin saber quién está conectado (staging) se da a todos por disponibles', async () => {
-	const { d, f, now } = await setup({ online: null })
-	f.offer(A, 'ana')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	assert.equal((await availability(d)).find((p) => p.id === pkg5000)?.available, 1)
-	assert.equal(await assign(d, { status: 'pending' } as never, now), false)
-})
-
-test('una oferta en la pausa automática de QvaPay no se da por perdida: se salta y vuelve', async () => {
+test('modo automático: libera al confirmar el cliente o al pasar el tiempo; con queja, no', async () => {
 	const { db, d, f, now } = await setup()
-	f.offer(A, 'ana')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	f.offers.get(A)!.pause = { reason: 'taker_left', until: new Date(now + 600_000).toISOString() } as never
-	const { id } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
-	f.paid.add(id)
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), release: 'auto', autoReleaseMin: 5 }, now)
+	const a = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
+	const b = await createOrder(d, P1000, '52224444', 'https://terminalp2p.com', now)
+	const c = await createOrder(d, P1000, '52225555', 'https://terminalp2p.com', now)
+	for (const x of [a, b, c]) f.paid.add(x.id)
 	await tick(d, now)
-	assert.equal((await orderOf(db as never, id))!.status, 'paid')
-	assert.equal((await supplierView(db as never, 'ana', now)).supply[0].status, 'active')
-	// Se acaba la pausa: se asigna
-	f.offers.get(A)!.pause = null
-	await tick(d, now + 60_000)
-	assert.equal((await orderOf(db as never, id))!.status, 'assigned')
-})
-
-test('sin saldo en la cuenta de la tienda: no se culpa al proveedor y se para', async () => {
-	const { db, d, f, now } = await setup()
-	f.offer(A, 'ana')
-	f.offer(B, 'beto')
-	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
-	await addSupply(d, { username: 'beto' }, B, pkg5000, now + 1)
-	d.qp!.applyOffer = async () => {
-		throw new Error('400 BAD_REQUEST: Saldo insuficiente para aplicar a esta oferta')
+	for (const x of [a, b, c]) {
+		const off = (await orderOf(db as never, x.id))!.offer!
+		f.take(off)
+		f.offers.get(off)!.status = 'paid'
 	}
-	const { id } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
-	f.paid.add(id)
-	await tick(d, now)
-	assert.equal((await orderOf(db as never, id))!.status, 'paid')
-	// Ni la de ana ni la de beto se dan por perdidas
-	assert.deepEqual((await supplierView(db as never, 'ana', now)).supply.map((x) => x.status), ['active'])
-	assert.deepEqual((await supplierView(db as never, 'beto', now)).supply.map((x) => x.status), ['active'])
+	await tick(d, now + 60_000)
+	await confirm(d, a.id, a.key, true, now + 70_000)
+	await confirm(d, c.id, c.key, false, now + 70_000)
+	await tick(d, now + 60_000 + 6 * 60_000)
+	assert.equal((await orderOf(db as never, a.id))!.status, 'confirmed')
+	assert.equal((await orderOf(db as never, b.id))!.status, 'released')
+	assert.equal((await orderOf(db as never, c.id))!.status, 'complaint')
 })

@@ -17,13 +17,13 @@ let acctTab = 'summary'
 function showAccount(tab = acctTab) {
 	if (!bk.acct.connected) return showConnect()
 	acctTab = (tab === 'pro' || tab === 'alerts') && !TPPro.enabled ? 'summary' : tab
-	const tabs = [['summary', tl('acct.tabSummary')], ...(TPPro.enabled ? [['pro', '★ Pro'], ['alerts', tl('acct.tabAlerts')]] : []), ['stats', tl('acct.tabStats')], ['shop', tl('shop.tab')]]
+	const tabs = [['summary', tl('acct.tabSummary')], ...(TPPro.enabled ? [['pro', '★ Pro'], ['alerts', tl('acct.tabAlerts')]] : []), ['stats', tl('acct.tabStats')]]
 	openModal(`<div class="stack acct-modal">
 		<div class="peer-head">${avatar(bk.acct.username, bk.acct.image, 'lg')}<div><h3>@${esc(bk.acct.username)}</h3><p class="muted small">${tl('acct.myAccount')}</p></div></div>
 		<div class="seg-tabs" role="tablist">${tabs.map(([id, name]) => `<button class="seg-tab ${id === acctTab ? 'active' : ''}" data-acct-tab="${id}">${name}</button>`).join('')}</div>
 		<div id="acctBody"></div></div>`)
 	for (const b of $('modalBody').querySelectorAll('[data-acct-tab]')) b.onclick = () => showAccount(b.dataset.acctTab)
-	;({ summary: acctSummary, pro: acctPro, alerts: acctAlertsTab, stats: acctStats, shop: acctShop })[acctTab]()
+	;({ summary: acctSummary, pro: acctPro, alerts: acctAlertsTab, stats: acctStats })[acctTab]()
 }
 
 function acctSummary() {
@@ -439,100 +439,3 @@ try {
 	localStorage.removeItem('tp.diag')
 } catch {}
 
-
-// ── Tienda de saldo: el proveedor pone sus paquetes y cumple los pedidos ─────────────────────────────────
-// Sus paquetes son ofertas privadas en su cuenta de QvaPay («doy saldo, pido QUSD», al precio de la tienda). La tienda
-// toma una cuando alguien compra una recarga: entonces él manda el saldo al número que le pasa y lo marca pagado
-let shopTimer = null
-async function acctShop() {
-	clearInterval(shopTimer)
-	const body = $('acctBody')
-	if (!body.innerHTML) body.innerHTML = `<p class="muted">${tl('acct.loading')}</p>`
-	let d
-	try {
-		d = await proFetch('/shop/me', { print: TPPro.print })
-	} catch (e) {
-		body.innerHTML = `<p class="empty">${esc(e.message)}</p>`
-		return
-	}
-	if (acctTab !== 'shop' || !$('acctBody')) return
-	const skew = d.now - Date.now()
-	const s = d.supplier
-	const intro = `<p class="hint">${tl('shop.intro')}</p>`
-	if (!s || s.status === 'pending') {
-		body.innerHTML = s
-			? `<div class="stack">${intro}<p class="notice">${tl('shop.pending', { line: esc(s.line ?? '') })}</p></div>`
-			: `<div class="stack">${intro}<label class="field">${tl('shop.line')}<input class="input mono" id="shopLine" inputmode="tel" placeholder="+53 5123 4567" /></label><button class="btn primary block" id="shopJoin">${tl('shop.join')}</button></div>`
-		$('shopJoin')?.addEventListener('click', () =>
-			shopDo(async () => {
-				const r = await proFetch('/shop/join', { print: TPPro.print, line: $('shopLine').value })
-				toast(r.message)
-			}),
-		)
-		return
-	}
-	if (s.status !== 'approved') {
-		body.innerHTML = `<div class="stack">${intro}<p class="notice warn">${tl(s.status === 'blocked' ? 'shop.blocked' : 'shop.paused')}</p></div>`
-		return
-	}
-	const fmtN = (n) => Number(n).toLocaleString('en-US')
-	const orders = d.orders
-		.map((o) => {
-			const left = o.until ? Math.max(0, Math.ceil((o.until - skew - Date.now()) / 60_000)) : null
-			return `<div class="sec-box shop-order"><p class="sec-box-t">${tl('shop.orderSend', { saldo: fmtN(o.saldo), phone: esc(o.phone) })}</p>
-				<p class="hint">${o.status === 'assigned' ? tl('shop.orderLeft', { min: left }) : tl('shop.orderPaid', { qusd: fmtN(o.qusd) })}</p>
-				<div class="row-actions"><button class="btn primary" data-shop-open="${esc(o.offer)}" data-order="${esc(o.order ?? '')}">${tl('shop.open')}</button>${o.status === 'assigned' ? `<button class="btn danger" data-shop-cant="${esc(o.id)}">${tl('shop.cantdo')}</button>` : ''}</div></div>`
-		})
-		.join('')
-	const mine = (pk) => d.supply.find((x) => x.package === pk.id)
-	const packs = d.packages
-		.map((pk) => {
-			const m = mine(pk)
-			const state = !m ? '' : m.status === 'active' ? `<span class="chip open">${tl('shop.active')}</span>` : m.status === 'paused' ? `<span class="chip revision">${tl('shop.pausedChip')}</span>` : `<span class="chip">${tl('shop.reserved')}</span>`
-			const btns = !m
-				? `<button class="btn primary" data-shop-on="${pk.id}">${tl('shop.activate')}</button>`
-				: m.status === 'active'
-					? `<button class="btn" data-shop-stop="${esc(m.offer)}">${tl('shop.stop')}</button>`
-					: m.status === 'paused'
-						? `<button class="btn primary" data-shop-resume="${esc(m.offer)}">${tl('shop.resume')}</button> <button class="btn" data-shop-stop="${esc(m.offer)}">${tl('shop.stop')}</button>`
-						: ''
-			return `<li class="shop-pack"><div><b>${tl('shop.pack', { saldo: fmtN(pk.saldo) })}</b> ${state}<small class="muted">${tl('shop.earn', { qusd: fmtN(pk.qusd) })}</small></div><div>${btns}</div></li>`
-		})
-		.join('')
-	body.innerHTML = `<div class="stack">
-		${orders ? `<p class="sec-box-t">${tl('shop.ordersTitle')}</p>${orders}` : ''}
-		<section class="sec-box"><p class="sec-box-t">${tl('shop.packsTitle')}</p><ul class="shop-packs">${packs || `<li class="muted">${tl('shop.noPacks')}</li>`}</ul><p class="hint">${tl('shop.packsHint')}</p></section>
-		<p class="hint">${tl('shop.stats', { n: s.done, line: esc(s.line ?? '') })}</p></div>`
-	for (const b of body.querySelectorAll('[data-shop-on]'))
-		b.onclick = () =>
-			shopDo(async () => {
-				const pk = d.packages.find((x) => x.id === Number(b.dataset.shopOn))
-				// La oferta privada en su cuenta, con el precio de la tienda; luego se la decimos a la tienda
-				const r = await api('/offer/create', { type: pk.terms.type, coin: pk.terms.coin, amount: pk.terms.amount, price: pk.terms.price, kind: 'fixed', private: true, details: [] })
-				const ok = await proFetch('/shop/supply', { print: TPPro.print, offer: r.offer, package: pk.id })
-				toast(ok.message)
-			})
-	for (const b of body.querySelectorAll('[data-shop-stop]'))
-		b.onclick = () =>
-			shopDo(async () => {
-				await api('/trade/action', { action: 'cancel_offer', offer: b.dataset.shopStop }).catch(() => {})
-				toast((await proFetch('/shop/stop', { print: TPPro.print, offer: b.dataset.shopStop })).message)
-			})
-	for (const b of body.querySelectorAll('[data-shop-resume]')) b.onclick = () => shopDo(async () => toast((await proFetch('/shop/resume', { print: TPPro.print, offer: b.dataset.shopResume })).message))
-	for (const b of body.querySelectorAll('[data-shop-cant]'))
-		b.onclick = () => {
-			if (!confirm(tl('shop.cantdoAsk'))) return
-			shopDo(async () => toast((await proFetch('/shop/cantdo', { print: TPPro.print, order: b.dataset.shopCant })).message))
-		}
-	for (const b of body.querySelectorAll('[data-shop-open]')) b.onclick = () => openTrade(b.dataset.shopOpen, b.dataset.order || undefined)
-	// Al día sola mientras se mira (los pedidos llegan sin avisar aquí)
-	shopTimer = setInterval(() => acctTab === 'shop' && $('acctBody') ? acctShop() : clearInterval(shopTimer), 20_000)
-}
-async function shopDo(fn) {
-	try {
-		await fn()
-	} catch (e) {
-		toast(e.message, true)
-	}
-	acctShop()
-}
