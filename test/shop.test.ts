@@ -71,7 +71,7 @@ async function setup(balance = 100) {
 	const d: ShopDeps = { env: { DB: db as never, QVAPAY_APP_ID: 'app', QVAPAY_APP_SECRET: 'secret' }, qp: f.qp, fetcher: f.fetcher }
 	await db.prepare('DELETE FROM shop_packages').run()
 	await db.prepare("DELETE FROM sqlite_sequence WHERE name = 'shop_packages'").run()
-	await saveConfig(db as never, { ...DEFAULTS, on: true }, now)
+	await saveConfig(db as never, { ...DEFAULTS, on: true, payRate: 280 }, now)
 	await savePackage(db as never, { saldo: 5000, price_usd: 21.99 }, now)
 	await savePackage(db as never, { saldo: 1000, price_usd: 4.49 }, now)
 	return { db, d, f, now }
@@ -86,7 +86,9 @@ test('la configuración: requisitos que acepta QvaPay y lo que paga la tienda', 
 	assert.deepEqual(c, { ...DEFAULTS, minOps: 50, minRating: 4, minDays: 0, payRate: 285 })
 	assert.equal(typeof cleanConfig({ maxOffers: '0' }, DEFAULTS), 'string')
 	// 5,000 a 280 de saldo por QUSD: 17.86 (redondeado arriba)
-	assert.equal(payOf(5000, DEFAULTS), 17.86)
+	assert.equal(payOf(5000, { ...DEFAULTS, payRate: 280 }), 17.86)
+	// A 260 (menos saldo por QUSD que @skymind): 19.24
+	assert.equal(payOf(5000, DEFAULTS), 19.24)
 })
 
 test('solo se vende lo que la tienda puede pagar', async () => {
@@ -259,21 +261,22 @@ test('precios de QvaPay: solo los planes de saldo, por cantidad de saldo', async
 	assert.equal(await qvapayPrices(catalogFetch({ offers: [] })), null)
 })
 
-test('seguir a QvaPay: mismo precio, nunca por debajo del mínimo, lo que ella no tiene queda a mano, una vez por hora', async () => {
+test('seguir a QvaPay: su precio menos el descuento, nunca por debajo del mínimo, lo que ella no tiene queda a mano, una vez por hora', async () => {
 	const { db, d, now } = await setup()
 	await savePackage(db as never, { saldo: 3000, price_usd: 12.99 }, now)
 	d.fetcher = catalogFetch(CATALOG)
 	const r = await followPrices(d, now)
 	assert.equal(r?.changed, 2)
 	const by = async () => Object.fromEntries((await listPackages(db as never, true)).map((p) => [p.saldo, [p.price_usd, p.ref_usd]]))
-	assert.deepEqual(await by(), { 1000: [5.1, 5.1], 3000: [12.99, null], 5000: [25, 25] })
+	assert.deepEqual(await by(), { 1000: [4.94, 5.1], 3000: [12.99, null], 5000: [24.25, 25] })
 	// Antes de la hora no vuelve a leer
 	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 9 }] })
 	assert.equal(await followPrices(d, now + 60_000), null)
 	// QvaPay baja tanto que perdería: se queda en lo que paga la tienda más el margen
 	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 2 }] })
 	await followPrices(d, now + 3_700_000)
-	const floor = Math.round((payOf(1000, DEFAULTS) + DEFAULTS.minMargin) * 100) / 100
+	const cfg = await loadConfig(db as never)
+	const floor = Math.round((payOf(1000, cfg) + cfg.minMargin) * 100) / 100
 	assert.deepEqual((await by())[1000], [floor, 2])
 	// Apagado: no toca nada
 	await saveConfig(db as never, { ...(await loadConfig(db as never)), follow: false }, now)

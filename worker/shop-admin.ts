@@ -41,7 +41,7 @@ export async function shopAction(env: ShopWebEnv, action: string, f: FormData, n
 	try {
 		if (action === 'shop-config') {
 			const c = cleanConfig(
-				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers'), follow: f.get('follow') === '1', minMargin: s('minMargin') },
+				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers'), follow: f.get('follow') === '1', discountPct: s('discountPct'), minMargin: s('minMargin') },
 				await loadConfig(db),
 			)
 			if (typeof c === 'string') return bad(c)
@@ -109,9 +109,10 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		'Configuración',
 		`<form method="post" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start"><input type="hidden" name="action" value="shop-config">
 		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="on" value="1" style="width:18px;height:18px"${cfg.on ? ' checked' : ''}><b>Tienda abierta</b> <span class="note">La página /recargas acepta pedidos</span></label>
-		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="follow" value="1" style="width:18px;height:18px"${cfg.follow ? ' checked' : ''}><b>Mismos precios que la tienda de QvaPay</b> <span class="note">Se leen cada hora; los paquetes que ella no tiene, a mano</span></label>
+		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="follow" value="1" style="width:18px;height:18px"${cfg.follow ? ' checked' : ''}><b>Precios según la tienda de QvaPay</b> <span class="note">Se leen cada hora; los paquetes que ella no tiene, a mano</span></label>
+		${field('discountPct', 'Más barato que QvaPay', num('discountPct', cfg.discountPct, '0.1'), 'Por ciento por debajo de su precio')}
 		${field('minMargin', 'Margen mínimo', num('minMargin', cfg.minMargin, '0.01'), 'USD sobre lo que paga la tienda; si QvaPay baja de ahí, el precio se queda aquí')}
-		${field('payRate', 'Paga a quien lo manda', num('payRate', cfg.payRate, '0.1'), 'Saldo por QUSD (@skymind paga unos 265: algo más y la toman antes)')}
+		${field('payRate', 'Paga a quien lo manda', num('payRate', cfg.payRate, '0.1'), 'Saldo por QUSD que pide la oferta: menos que @skymind (unos 265) y quien lo manda gana más con nosotros')}
 		${field('minOps', 'Requisito: operaciones', sel('minOps', [0, 5, 10, 25, 50, 100], cfg.minOps, (v) => (v ? `${v} o más` : 'Sin requisito')), 'Para poder tomar la oferta')}
 		${field('minRating', 'Requisito: estrellas', sel('minRating', [0, 4, 4.5], cfg.minRating, (v) => (v ? `${v}★ o más` : 'Sin requisito')), 'Lo hace cumplir QvaPay')}
 		${field('minDays', 'Requisito: antigüedad', sel('minDays', [0, 7, 30, 90, 180, 365], cfg.minDays, (v) => (v ? `${v} días o más` : 'Sin requisito')), 'Días de la cuenta')}
@@ -137,7 +138,7 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		`<div class="wrap"><table><thead><tr><th style="text-align:left" colspan="5">Saldo · precio para el cliente (USD)</th></tr></thead><tbody>${packs.map(pkRow).join('')}
 		<tr><td colspan="5" style="padding:0"><form method="post" style="${grid}"><input type="hidden" name="action" value="shop-package">
 			<input name="saldo" type="number" placeholder="Saldo" required><input name="price" type="number" step="0.01" placeholder="USD" required><span class="note">Nuevo paquete</span><input type="hidden" name="active" value="1"><span></span><button>Añadir</button></form></td></tr></tbody></table></div>`,
-		{ flush: true, actions: cfg.follow ? `<form method="post"><input type="hidden" name="action" value="shop-follow"><button class="ghost">Leer precios de QvaPay</button></form>` : '', sub: `${cfg.follow ? `Precio igual al de la tienda de QvaPay${refAt ? ` (leído ${ago(now - refAt)})` : ''}. ` : ''}Lo que paga la tienda sale del saldo y de los ${n2(cfg.payRate)} de saldo por QUSD de la configuración. Un paquete se vende si la tienda tiene saldo para su oferta.` },
+		{ flush: true, actions: cfg.follow ? `<form method="post"><input type="hidden" name="action" value="shop-follow"><button class="ghost">Leer precios de QvaPay</button></form>` : '', sub: `${cfg.follow ? `Precio ${n2(cfg.discountPct)}% por debajo de la tienda de QvaPay${refAt ? ` (leído ${ago(now - refAt)})` : ''}. ` : ''}Lo que paga la tienda sale del saldo y de los ${n2(cfg.payRate)} de saldo por QUSD de la configuración. Un paquete se vende si la tienda tiene saldo para su oferta.` },
 	)
 	return `${pageHead('Tienda de recargas', 'Recargas de saldo ETECSA en terminalp2p.com/recargas. Como la tienda de QvaPay: cada pedido es una oferta en el P2P con el número del cliente, y la cumple quien la toma.', '<a class="btn" href="https://terminalp2p.com/recargas" target="_blank" rel="noopener">Ver la tienda</a>')}${flash}${cards}${attentionPanel}${ordersPanel}${configPanel}${packagesPanel}`
 }

@@ -21,7 +21,7 @@ export interface ShopConfig {
 	// manual: se libera desde el panel. auto: al confirmar el cliente o al pasar autoReleaseMin sin queja
 	release: 'manual' | 'auto'
 	autoReleaseMin: number
-	// Saldo por QUSD que paga la tienda a quien cumple (@skymind paga unos 265: algo más y se toman antes)
+	// Saldo por QUSD que pide la oferta a quien cumple: menos que @skymind (unos 265), así quien lo manda gana más con nosotros
 	payRate: number
 	// Requisitos de la oferta (valores que acepta QvaPay; 0: sin ese requisito)
 	minOps: number
@@ -32,12 +32,14 @@ export interface ShopConfig {
 	// Ofertas abiertas a la vez en la cuenta de la tienda (QvaPay limita cuántas puede tener una cuenta). Los pedidos que
 	// pasan de ahí esperan en cola, por orden, a que se cierre una (las relámpago se toman en segundos)
 	maxOffers: number
-	// Precio para el cliente igual al de la tienda de QvaPay (se lee cada hora); los paquetes que ella no tiene, a mano
+	// Precio para el cliente según el de la tienda de QvaPay (se lee cada hora), discountPct por ciento más barato; los
+	// paquetes que ella no tiene, a mano
 	follow: boolean
+	discountPct: number
 	// Margen mínimo sobre lo que paga la tienda (USD): si QvaPay baja de ahí, el precio se queda en ese mínimo
 	minMargin: number
 }
-export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, minMargin: 0.1 }
+export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 260, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, discountPct: 3, minMargin: 0.1 }
 const ALLOWED = { minOps: [0, 5, 10, 25, 50, 100], minRating: [0, 4, 4.5], minDays: [0, 7, 30, 90, 180, 365] }
 
 export interface ShopEnv extends AlertEnv {
@@ -142,6 +144,7 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 		publishMin: Math.round(n('publishMin')),
 		maxOffers: Math.round(n('maxOffers')),
 		follow: b.follow === undefined ? prev.follow : b.follow === true || b.follow === '1',
+		discountPct: Math.round(n('discountPct') * 10) / 10,
 		minMargin: Math.round(n('minMargin') * 100) / 100,
 	}
 	if (!(c.autoReleaseMin >= 1 && c.autoReleaseMin <= 1440)) return 'La liberación automática: de 1 a 1,440 minutos'
@@ -149,6 +152,7 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 	if (!ALLOWED.minOps.includes(c.minOps) || !ALLOWED.minRating.includes(c.minRating) || !ALLOWED.minDays.includes(c.minDays)) return 'Esos requisitos no los acepta QvaPay'
 	if (!(c.publishMin >= 5 && c.publishMin <= 600)) return 'El tiempo publicada sin que la tomen: de 5 a 600 minutos'
 	if (!(c.maxOffers >= 1 && c.maxOffers <= 50)) return 'Ofertas a la vez: de 1 a 50'
+	if (!(c.discountPct >= 0 && c.discountPct <= 30)) return 'Más barato que QvaPay: de 0 a 30 por ciento'
 	if (!(c.minMargin >= 0 && c.minMargin <= 10)) return 'El margen mínimo: de 0 a 10 USD'
 	return c
 }
@@ -196,7 +200,7 @@ export async function qvapayPrices(fetcher: typeof fetch = fetch): Promise<Map<n
 const FOLLOW_EVERY = 3_600_000
 const FOLLOW_RETRY = 600_000
 let followTried = 0
-// Una vez por hora: cada paquete que QvaPay también vende queda a su precio (nunca por debajo de lo que paga la tienda
+// Una vez por hora: cada paquete que QvaPay también vende queda a su precio menos el descuento (nunca por debajo de lo que paga la tienda
 // más el margen mínimo). Si lleva más de 6 h sin poder leerlos, avisa una vez al día
 export async function followPrices(d: ShopDeps, now: number, force = false) {
 	const db = d.env.DB
@@ -219,7 +223,7 @@ export async function followPrices(d: ShopDeps, now: number, force = false) {
 			continue
 		}
 		const floor = Math.round((payOf(p.saldo, cfg) + cfg.minMargin) * 100) / 100
-		const price = Math.max(theirs, floor)
+		const price = Math.max(Math.floor(theirs * (100 - cfg.discountPct) + 1e-6) / 100, floor)
 		if (price !== p.price_usd) changed++
 		await db.prepare('UPDATE shop_packages SET ref_usd = ?, ref_at = ?, price_usd = ?, updated_at = CASE WHEN price_usd = ? THEN updated_at ELSE ? END WHERE id = ?').bind(theirs, now, price, price, now, p.id).run()
 	}
