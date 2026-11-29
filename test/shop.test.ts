@@ -368,3 +368,13 @@ test('la tienda abre con el paquete que eligieron en la portada (si se puede com
 	assert.equal(checked(storeHtml(packs, 99)), '2')
 	assert.equal(checked(storeHtml(packs)), '2')
 })
+
+test('en staging la oferta de la tienda sale privada (para probar sin que la tome nadie)', async () => {
+	const { db, d, f, now } = await setup()
+	d.env.STAGING = '1'
+	const { id } = await createOrder(d, P1000, '52223333', 'https://terminalp2p.com', now)
+	f.paid.add(id)
+	await tick(d, now)
+	assert.ok((await orderOf(db as never, id))!.offer)
+	assert.equal(f.created.at(-1)!.private, 1)
+})

@@ -167,7 +167,7 @@ async function orderPage(env: ShopWebEnv, flash: string, id: string, now: number
 			${kv('Cliente paga', `${n2(o.price_usd)} USD${o.payer ? ` · @${esc(o.payer)}` : ''}`)}
 			${kv('La tienda paga', `${n2(o.pay_qusd)} QUSD · margen ${n2(o.price_usd - o.pay_qusd)}`)}
 			${kv('Factura', o.invoice_url ? `<a href="${esc(o.invoice_url)}" target="_blank" rel="noopener">${esc(o.invoice ?? 'ver')}</a>` : '—')}
-			${kv('Oferta P2P', o.offer ? `<span class="mono">${esc(o.offer.slice(0, 8))}…</span>${offer ? ` · en QvaPay: <b>${esc(offer.status)}</b>` : ''}${offer?.tx_id ? ` · ref. ${esc(String(offer.tx_id))}` : ''}` : '—')}
+			${kv('Oferta P2P', o.offer ? `<a class="mono" href="https://www.qvapay.com/p2p/${esc(o.offer)}" target="_blank" rel="noopener">${esc(o.offer.slice(0, 8))}…</a>${env.STAGING === '1' ? ' · privada (staging)' : ''}${offer ? ` · en QvaPay: <b>${esc(offer.status)}</b>` : ''}${offer?.tx_id ? ` · ref. ${esc(String(offer.tx_id))}` : ''}` : '—')}
 			${kv('Lo manda', o.supplier || peer ? `<a href="/admin/pro?u=${encodeURIComponent(o.supplier ?? peer ?? '')}">@${esc(o.supplier ?? peer ?? '')}</a>` : '—')}
 			${kv('Lo dejaron', o.tried ? esc(o.tried.split(',').map((x) => `@${x}`).join(', ')) : '—')}
 			${kv('Nota', esc(o.note ?? '—'))}

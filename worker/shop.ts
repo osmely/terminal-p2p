@@ -411,7 +411,8 @@ export async function publish(d: ShopDeps, o: Order, now: number): Promise<boole
 				details: [{ name: 'Celular', value: local(o.phone) }],
 				offer_kind: 'fixed',
 				...(Object.keys(requirements).length ? { requirements } : {}),
-				private: 0,
+				// En staging, privada: se prueba sin que la tome nadie del P2P (se abre con su enlace, en el panel)
+				private: d.env.STAGING === '1' ? 1 : 0,
 				idempotency_key: `tp-${o.id}`,
 			})
 		).p2p.uuid
