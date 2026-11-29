@@ -35,6 +35,10 @@ export interface ShopEnv extends AlertEnv {
 	SHOP_QP_TOKEN?: string
 	QVAPAY_APP_ID?: string
 	QVAPAY_APP_SECRET?: string
+	// La app de comerciante de la cuenta de la tienda: así las facturas cobran en ella (y tiene con qué tomar la oferta del
+	// proveedor). Sin ella, las de Pro (y el dinero hay que pasarlo a la cuenta de la tienda a mano)
+	SHOP_APP_ID?: string
+	SHOP_APP_SECRET?: string
 	TELEGRAM_BOT_TOKEN?: string
 	LIVE?: LiveEnv['LIVE']
 	STAGING?: string
@@ -231,7 +235,7 @@ export async function addSupply(d: ShopDeps, who: { username: string }, offerId:
 // El proveedor quitó o reactivó un paquete (antes de que la tienda lo tome: después ya no se puede)
 export async function setSupply(db: D1, who: { username: string }, offerId: unknown, status: 'stopped' | 'active', now: number) {
 	const r = await db
-		.prepare(`UPDATE shop_supply SET status = ?, updated_at = ? WHERE offer = ? AND username = ? AND status IN (${status === 'active' ? "'paused','stopped'" : "'active','paused'"})`)
+		.prepare(`UPDATE shop_supply SET status = ?, updated_at = ? WHERE offer = ? AND username = ? AND status IN (${status === 'active' ? "'paused','stopped','gone'" : "'active','paused'"})`)
 		.bind(status, now, String(offerId ?? ''), who.username.toLowerCase())
 		.run()
 	if (!r.meta?.changes) throw new ShopError(409, status === 'stopped' ? 'Ese paquete ya lo tomó la tienda: si no puedes cumplir, dilo en el pedido' : 'Ese paquete no se puede reactivar')
@@ -299,10 +303,12 @@ const fmtSaldo = (n: number) => n.toLocaleString('en-US')
 const alert = (d: ShopDeps, o: { id: string }, text: string) => notify(d.env, `🛒 <b>Tienda</b>: ${text}`, `/admin/pro?view=tienda&pedido=${o.id}`, d.fetcher).catch(() => false)
 
 async function appPost<T>(d: ShopDeps, path: string, body: unknown): Promise<T> {
-	if (!d.env.QVAPAY_APP_ID || !d.env.QVAPAY_APP_SECRET) throw new ShopError(503, 'Los pagos aún no están activados')
+	const appId = d.env.SHOP_APP_ID || d.env.QVAPAY_APP_ID
+	const appSecret = d.env.SHOP_APP_ID ? d.env.SHOP_APP_SECRET : d.env.QVAPAY_APP_SECRET
+	if (!appId || !appSecret) throw new ShopError(503, 'Los pagos aún no están activados')
 	const res = await (d.fetcher ?? fetch)(`${QVAPAY}${path}`, {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'app-id': d.env.QVAPAY_APP_ID, 'app-secret': d.env.QVAPAY_APP_SECRET },
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'app-id': appId, 'app-secret': appSecret },
 		body: JSON.stringify(body),
 	})
 	const data = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string }
@@ -367,7 +373,11 @@ export async function assign(d: ShopDeps, o: Order, now: number): Promise<boolea
 	for (const s of candidates) {
 		// Sigue abierta y del mismo paquete
 		const offer = await d.qp.getOffer(s.offer, true).catch(() => null)
-		if (!offer || offer.status !== 'open' || offer.pause || Math.abs(num(offer.amount) - s.qusd) > 0.011 || Math.abs(num(offer.receive) - s.saldo) > 1) {
+		if (!offer) continue
+		// Pausada (la pausa automática de QvaPay cuando la tienda canceló una orden, o la pone su dueño): ahora no, pero
+		// sigue siendo suya; vuelve sola
+		if (offer.status === 'open' && offer.pause) continue
+		if (offer.status !== 'open' || Math.abs(num(offer.amount) - s.qusd) > 0.011 || Math.abs(num(offer.receive) - s.saldo) > 1) {
 			await db.prepare("UPDATE shop_supply SET status = 'gone', updated_at = ? WHERE offer = ?").bind(now, s.offer).run()
 			continue
 		}
@@ -378,8 +388,16 @@ export async function assign(d: ShopDeps, o: Order, now: number): Promise<boolea
 		try {
 			ord = (await d.qp.applyOffer(s.offer)).order ?? null
 		} catch (err) {
-			await db.prepare("UPDATE shop_supply SET status = 'gone', updated_at = ? WHERE offer = ?").bind(now, s.offer).run()
-			await event(db, o.id, 'apply-failed', `No se pudo tomar la oferta de @${s.username}: ${String((err as Error).message).slice(0, 120)}`, now)
+			const msg = String((err as Error).message)
+			await event(db, o.id, 'apply-failed', `No se pudo tomar la oferta de @${s.username}: ${msg.slice(0, 120)}`, now)
+			// Sin saldo en la cuenta de la tienda: no es cosa del proveedor (su oferta sigue) ni de ningún otro: se para y se avisa
+			if (/saldo insuficiente|insufficient|balance/i.test(msg)) {
+				await db.prepare("UPDATE shop_supply SET status = 'active', updated_at = ? WHERE offer = ?").bind(now, s.offer).run()
+				await alert(d, o, `⚠️ la cuenta de la tienda <b>no tiene saldo</b> para tomar la oferta del proveedor (${o.pay_qusd} QUSD). Pásale QUSD y pulsa «Buscar proveedor otra vez».`)
+				return false
+			}
+			// La oferta ya no se puede tomar (la tomó otro, la cerró…): fuera; otro error, se deja y se prueba con otra
+			await db.prepare(`UPDATE shop_supply SET status = ?, updated_at = ? WHERE offer = ?`).bind(/CONFLICT|no est[aá] disponible|not available|cerrad|closed/i.test(msg) ? 'gone' : 'active', now, s.offer).run()
 			continue
 		}
 		const r = await db

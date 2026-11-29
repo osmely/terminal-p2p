@@ -253,3 +253,37 @@ test('sin saber quién está conectado (staging) se da a todos por disponibles',
 	assert.equal((await availability(d)).find((p) => p.id === pkg5000)?.available, 1)
 	assert.equal(await assign(d, { status: 'pending' } as never, now), false)
 })
+
+test('una oferta en la pausa automática de QvaPay no se da por perdida: se salta y vuelve', async () => {
+	const { db, d, f, now } = await setup()
+	f.offer(A, 'ana')
+	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
+	f.offers.get(A)!.pause = { reason: 'taker_left', until: new Date(now + 600_000).toISOString() } as never
+	const { id } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
+	f.paid.add(id)
+	await tick(d, now)
+	assert.equal((await orderOf(db as never, id))!.status, 'paid')
+	assert.equal((await supplierView(db as never, 'ana', now)).supply[0].status, 'active')
+	// Se acaba la pausa: se asigna
+	f.offers.get(A)!.pause = null
+	await tick(d, now + 60_000)
+	assert.equal((await orderOf(db as never, id))!.status, 'assigned')
+})
+
+test('sin saldo en la cuenta de la tienda: no se culpa al proveedor y se para', async () => {
+	const { db, d, f, now } = await setup()
+	f.offer(A, 'ana')
+	f.offer(B, 'beto')
+	await addSupply(d, { username: 'ana' }, A, pkg5000, now)
+	await addSupply(d, { username: 'beto' }, B, pkg5000, now + 1)
+	d.qp!.applyOffer = async () => {
+		throw new Error('400 BAD_REQUEST: Saldo insuficiente para aplicar a esta oferta')
+	}
+	const { id } = await createOrder(d, pkg5000, '52223333', 'https://terminalp2p.com', now)
+	f.paid.add(id)
+	await tick(d, now)
+	assert.equal((await orderOf(db as never, id))!.status, 'paid')
+	// Ni la de ana ni la de beto se dan por perdidas
+	assert.deepEqual((await supplierView(db as never, 'ana', now)).supply.map((x) => x.status), ['active'])
+	assert.deepEqual((await supplierView(db as never, 'beto', now)).supply.map((x) => x.status), ['active'])
+})
