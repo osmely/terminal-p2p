@@ -260,6 +260,28 @@ for (const b of steps)
 		img.alt = b.dataset.altKey && typeof tl === 'function' ? tl(b.dataset.altKey) : b.dataset.alt
 	})
 
+// Tienda: los paquetes de saldo que se pueden comprar ahora (/compras/paquetes). Cada uno lleva a la tienda con ese
+// paquete ya marcado; los agotados se ven pero no llevan a ningún sitio. Tienda cerrada o sin paquetes: sección oculta
+async function loadShop() {
+	let d
+	try {
+		const r = await fetch('/compras/paquetes', { headers: { Accept: 'application/json' } })
+		if (!r.ok) return
+		d = await r.json()
+	} catch {
+		return
+	}
+	if (!d.open || !d.packs?.length) return
+	const usd = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+	$('packs').innerHTML = d.packs
+		.map((p) => {
+			const body = `<b>${whole(p.saldo)}</b><small>${tl('site.shopUnit')}</small><em>${p.available ? `${usd(p.price_usd)} USD` : tl('site.shopSoldOut')}</em>`
+			return p.available ? `<a class="pack" href="/compras?p=${p.id}">${body}</a>` : `<span class="pack off" aria-disabled="true">${body}</span>`
+		})
+		.join('')
+	$('tienda').hidden = false
+}
+
 // Las tasas solo están en la portada (el blog comparte este script)
 if ($('rates')) {
 	loadRates()
@@ -268,6 +290,7 @@ if ($('rates')) {
 }
 if ($('informal')) loadInformal()
 if ($('numeros')) loadStats()
+if ($('tienda')) loadShop()
 if ($('tasaChart')) {
 	loadTasaChart()
 	// Se dibuja al ancho que tiene: al girar el móvil o cambiar la ventana, otra vez

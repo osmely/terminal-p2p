@@ -1,4 +1,4 @@
-// La tienda de recargas hacia fuera: la página pública (terminalp2p.com/recargas) y la de cada pedido, el aviso de pago de
+// La tienda de recargas hacia fuera: la página pública (terminalp2p.com/compras) y la de cada pedido, el aviso de pago de
 // QvaPay y la vuelta de cada minuto. La lógica está en shop.ts
 import { QvaPayClient } from '../src/qvapay/client.ts'
 import { availability, confirm, createOrder, followPrices, loadConfig, orderOf, ShopError, tick, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
@@ -129,16 +129,24 @@ const page = (title: string, body: string) =>
 
 export async function shopPages(req: Request, url: URL, env: ShopWebEnv): Promise<Response | null> {
 	const p = url.pathname
-	if (p !== '/recargas' && !p.startsWith('/recargas/')) return null
+	// La dirección de antes (/recargas) lleva a la nueva con lo mismo detrás (308: un POST sigue siendo POST)
+	if (p === '/recargas' || p.startsWith('/recargas/')) return Response.redirect(`${url.origin}/compras${p.slice('/recargas'.length)}${url.search}`, 308)
+	if (p !== '/compras' && !p.startsWith('/compras/')) return null
 	const now = Date.now()
 	const d = shopDeps(env)
 	try {
-		if (p === '/recargas' && req.method === 'GET') return storePage(env, d)
-		if (p === '/recargas/pedir' && req.method === 'POST') {
+		if (p === '/compras' && req.method === 'GET') return storePage(env, d, Number(url.searchParams.get('p')) || 0)
+		// Los paquetes para la portada (la sección «Tienda»): abierta o no y qué se puede comprar ahora
+		if (p === '/compras/paquetes' && req.method === 'GET') {
+			const cfg = await loadConfig(env.DB)
+			const packs = cfg.on ? (await availability(d)).map((x) => ({ id: x.id, saldo: x.saldo, price_usd: x.price_usd, available: x.available })) : []
+			return Response.json({ open: cfg.on, packs }, { headers: { 'Cache-Control': 'public, max-age=30' } })
+		}
+		if (p === '/compras/pedir' && req.method === 'POST') {
 			const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
 			return json(200, await createOrder(d, b.package, b.phone, url.origin, now))
 		}
-		const m = /^\/recargas\/p\/(sh-[a-z0-9]{10})(\/(estado|confirmar))?$/.exec(p)
+		const m = /^\/compras\/p\/(sh-[a-z0-9]{10})(\/(estado|confirmar))?$/.exec(p)
 		if (m) {
 			const key = url.searchParams.get('k') ?? ''
 			if (m[3] === 'confirmar' && req.method === 'POST') {
@@ -158,17 +166,19 @@ export async function shopPages(req: Request, url: URL, env: ShopWebEnv): Promis
 	return null
 }
 
-async function storePage(env: ShopWebEnv, d: ShopDeps) {
+async function storePage(env: ShopWebEnv, d: ShopDeps, want = 0) {
 	const cfg = await loadConfig(env.DB)
-	return page('Recargas de saldo', storeHtml(cfg.on ? await availability(d) : null))
+	return page('Recargas de saldo', storeHtml(cfg.on ? await availability(d) : null, want))
 }
 
 type Pack = { id: number; saldo: number; price_usd: number; available: number }
 
 // La tienda (null = cerrada). Aparte para poder verla sin base ni QvaPay
-export function storeHtml(packs: Pack[] | null) {
+// want: el paquete que eligieron en la portada (/compras?p=ID); si no se puede comprar, el primero que sí
+export function storeHtml(packs: Pack[] | null, want = 0) {
 	if (!packs) return `<div class="hero">${PHONE_ICON}<div><h1>Recargas de saldo</h1><p class="sub">La tienda está cerrada ahora mismo. Vuelve en un rato.</p></div></div>`
-	const first = packs.findIndex((x) => x.available)
+	const wanted = packs.findIndex((x) => x.id === want && x.available)
+	const first = wanted >= 0 ? wanted : packs.findIndex((x) => x.available)
 	const cards = packs
 		.map(
 			(p, i) =>
@@ -197,6 +207,8 @@ export function storeHtml(packs: Pack[] | null) {
 		const valid=(d)=>/^5\\d{7}$/.test(d)
 		const show=(d)=>d.length>4?d.slice(0,4)+' '+d.slice(4):d
 		const check=()=>{const d=digits(ph.value);box.classList.toggle('ok',valid(d));box.classList.toggle('bad',d.length>=8&&!valid(d));return d}
+		// Llegó desde la portada con un paquete elegido: directo al número
+		if(new URLSearchParams(location.search).get('p'))box.scrollIntoView({block:'center'})
 		f.addEventListener('change',e=>{if(e.target.name==='pk'&&tot)tot.textContent=e.target.dataset.usd})
 		ph.addEventListener('input',()=>{const d=digits(ph.value);const v=show(d.slice(0,8));if(ph.value!==v)ph.value=v;err.textContent='';check();if(d.length>8||(d.length===8&&!valid(d)))err.textContent='Los móviles cubanos tienen 8 cifras y empiezan por 5'})
 		ph.addEventListener('blur',()=>{const d=check();if(d&&!valid(d))err.textContent='Los móviles cubanos tienen 8 cifras y empiezan por 5'})
@@ -207,13 +219,17 @@ export function storeHtml(packs: Pack[] | null) {
 			sheet.hidden=false;$('shGo').focus()}
 		$('shBack').onclick=()=>{sheet.hidden=true;ph.focus()}
 		sheet.addEventListener('click',e=>{if(e.target===sheet){sheet.hidden=true}})
-		$('shGo').onclick=async()=>{const b=$('shGo');b.disabled=true
+		// «Sí, pagar» abre ya el pago de QvaPay: la pestaña se abre en el mismo toque (si no, el navegador la bloquea) y,
+		// cuando está la factura, va a ella; esta pasa a seguir el pedido. Si la bloqueó igual, el pedido tiene el botón
+		$('shGo').onclick=async()=>{const b=$('shGo');b.disabled=true;b.textContent='Abriendo el pago…'
+			const w=window.open('','_blank')
 			const pk=f.querySelector('input[name=pk]:checked')
-			try{const r=await fetch('/recargas/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:'+53'+digits(ph.value)})})
+			try{const r=await fetch('/compras/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:'+53'+digits(ph.value)})})
 				const j=await r.json();if(!r.ok)throw new Error(j.error||'Algo falló')
 				try{localStorage.setItem('tp.recarga',JSON.stringify({id:j.id,k:j.key}))}catch{}
-				location.href='/recargas/p/'+j.id+'?k='+j.key+'&pagar=1'
-			}catch(x){sheet.hidden=true;err.textContent=x.message;b.disabled=false}}
+				if(w&&!w.closed)w.location.href=j.url
+				location.href='/compras/p/'+j.id+'?k='+j.key
+			}catch(x){if(w)w.close();sheet.hidden=true;err.textContent=x.message;b.disabled=false;b.textContent='Sí, pagar'}}
 		</script>`
 }
 
@@ -262,13 +278,12 @@ export function orderHtml(o: Order, key: string) {
 		<div class="bar" id="pay" ${s.invoice ? '' : 'hidden'}><a class="btn" href="${esc(s.invoice ?? '#')}" target="_blank" rel="noopener">Pagar <b>${usd(o.price_usd)}</b> USD con QvaPay</a></div>
 		<script>
 		const id=${JSON.stringify(o.id)},k=${JSON.stringify(key)},steps=${JSON.stringify(steps)}
-		if(new URLSearchParams(location.search).get('pagar')&&${JSON.stringify(!!s.invoice)}){window.open(${JSON.stringify(s.invoice ?? '')},'_blank')}
-		async function load(){try{const r=await fetch('/recargas/p/'+id+'/estado?k='+k);if(!r.ok)return;const s=await r.json()
+		async function load(){try{const r=await fetch('/compras/p/'+id+'/estado?k='+k);if(!r.ok)return;const s=await r.json()
 			document.getElementById('txt').textContent=s.text
 			document.getElementById('steps').innerHTML=steps.map((t,i)=>{const d=i<s.step||(i===3&&s.step===3);return '<li class="'+(d?'done':i===s.step?'now':'')+'"><i>'+(d?'✓':i+1)+'</i>'+t+'</li>'}).join('')
 			document.getElementById('pay').hidden=!s.invoice
 			document.getElementById('conf').hidden=!s.canConfirm}catch{}}
-		async function say(got){await fetch('/recargas/p/'+id+'/confirmar?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({got})});load()}
+		async function say(got){await fetch('/compras/p/'+id+'/confirmar?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({got})});load()}
 		document.getElementById('yes').onclick=()=>say(true);document.getElementById('no').onclick=()=>say(false)
 		setInterval(load,10000)
 		</script>`

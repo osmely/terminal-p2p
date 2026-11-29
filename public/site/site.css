@@ -701,3 +701,15 @@ details p { padding: 0 0 20px; color: var(--text-2); }
 .tasa-more .link-arrow { white-space: normal; }
 .prose section[data-tasa-if] > * + * { margin-top: 18px; }
 .prose section[data-tasa-if] > h2 { margin-top: 48px; }
+
+/* ══ Tienda: los paquetes de saldo ═════════════════════════════════════ */
+.packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.pack { display: flex; flex-direction: column; gap: 2px; padding: 18px 16px 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); text-decoration: none; color: var(--text); transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s; }
+a.pack:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 12px 30px var(--glow); }
+.pack b { font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; }
+.pack small { color: var(--muted); font-size: 13px; }
+.pack em { align-self: flex-start; margin-top: 14px; font-style: normal; font-weight: 600; font-size: 15px; padding: 4px 12px; border-radius: 99px; background: var(--accent-bg); color: var(--accent); }
+a.pack:hover em { background: var(--accent); color: #fff; }
+.pack.off { opacity: 0.45; cursor: default; }
+.pack.off em { background: var(--surface-3); color: var(--muted); }
+@media (max-width: 560px) { .packs { grid-template-columns: 1fr 1fr; gap: 10px; } .pack b { font-size: 26px; } }

@@ -236,7 +236,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	// Plan Pro, en el dominio del terminal. Pedir facturas tiene tope
 	// Tienda de recargas: el aviso de pago de QvaPay y la página pública (en la web)
 	if (url.pathname === '/api/shop/webhook' && req.method === 'POST') return secure(await shopWebhook(req, env as unknown as ShopWebEnv, (p) => ctx.waitUntil(p)))
-	if (folderFor(url.hostname) === 'site' && (url.pathname === '/recargas' || url.pathname.startsWith('/recargas/'))) {
+	if (folderFor(url.hostname) === 'site' && (url.pathname === '/compras' || url.pathname.startsWith('/compras/') || url.pathname === '/recargas' || url.pathname.startsWith('/recargas/'))) {
 		const r = await shopPages(req, url, env as unknown as ShopWebEnv)
 		if (r) return secure(r)
 	}

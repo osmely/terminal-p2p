@@ -111,7 +111,7 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 	const configPanel = panel(
 		'Configuración',
 		`<form method="post" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start"><input type="hidden" name="action" value="shop-config">
-		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="on" value="1" style="width:18px;height:18px"${cfg.on ? ' checked' : ''}><b>Tienda abierta</b> <span class="note">La página /recargas acepta pedidos</span></label>
+		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="on" value="1" style="width:18px;height:18px"${cfg.on ? ' checked' : ''}><b>Tienda abierta</b> <span class="note">La página /compras acepta pedidos</span></label>
 		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="follow" value="1" style="width:18px;height:18px"${cfg.follow ? ' checked' : ''}><b>Precios según la tienda de QvaPay</b> <span class="note">Se leen cada hora; los paquetes que ella no tiene, a mano</span></label>
 		${field('discountPct', 'Más barato que QvaPay', num('discountPct', cfg.discountPct, '0.1'), 'Por ciento por debajo de su precio')}
 		${field('minMarginPct', 'Margen mínimo (%)', num('minMarginPct', cfg.minMarginPct, '0.1'), 'Lo menos que se gana sobre lo que paga la tienda. Si QvaPay menos el descuento deja menos, el precio sube hasta aquí')}
@@ -145,7 +145,7 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 			<input name="saldo" type="number" placeholder="Saldo" required><input name="price" type="number" step="0.01" placeholder="USD" required><span class="note">Nuevo paquete</span><input type="hidden" name="active" value="1"><span></span><button>Añadir</button></form></td></tr></tbody></table></div>`,
 		{ flush: true, actions: cfg.follow || cfg.payFollow ? `<form method="post"><input type="hidden" name="action" value="shop-follow"><button class="ghost">Leer precios de QvaPay</button></form>` : '', sub: `${cfg.follow ? `Precio ${n2(cfg.discountPct)}% por debajo de la tienda de QvaPay${refAt ? ` (leído ${ago(now - refAt)})` : ''}. ` : ''}Lo que paga la tienda sale del saldo y de los ${n2(cfg.payRate)} de saldo por QUSD de la configuración. Un paquete se vende si la tienda tiene saldo para su oferta.` },
 	)
-	return `${pageHead('Tienda de recargas', 'Recargas de saldo ETECSA en terminalp2p.com/recargas. Como la tienda de QvaPay: cada pedido es una oferta en el P2P con el número del cliente, y la cumple quien la toma.', '<a class="btn" href="https://terminalp2p.com/recargas" target="_blank" rel="noopener">Ver la tienda</a>')}${flash}${cards}${attentionPanel}${ordersPanel}${configPanel}${packagesPanel}`
+	return `${pageHead('Tienda de recargas', 'Recargas de saldo ETECSA en terminalp2p.com/compras. Como la tienda de QvaPay: cada pedido es una oferta en el P2P con el número del cliente, y la cumple quien la toma.', '<a class="btn" href="https://terminalp2p.com/compras" target="_blank" rel="noopener">Ver la tienda</a>')}${flash}${cards}${attentionPanel}${ordersPanel}${configPanel}${packagesPanel}`
 }
 
 async function orderPage(env: ShopWebEnv, flash: string, id: string, now: number) {

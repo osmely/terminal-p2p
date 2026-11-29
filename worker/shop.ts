@@ -1,4 +1,4 @@
-// Tienda de recargas de saldo ETECSA (terminalp2p.com/recargas). El cliente elige un paquete, pone el número cubano y
+// Tienda de recargas de saldo ETECSA (terminalp2p.com/compras). El cliente elige un paquete, pone el número cubano y
 // paga con una factura de QvaPay. Se cumple como la tienda de QvaPay (@skymind): la cuenta de la tienda publica en el P2P
 // una oferta «doy QUSD, pido saldo» con el número del cliente en los datos de pago, pagando algo más que @skymind para
 // que la tomen en segundos, y solo con quien tiene historial (los requisitos los hace cumplir QvaPay). Quien la toma

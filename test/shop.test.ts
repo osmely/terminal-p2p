@@ -337,3 +337,34 @@ test('si QvaPay la completa al momento (la vuelta no vio «pagado»), queda libe
 	// Nunca se pidió liberar desde la tienda
 	assert.ok(!f.calls.some((c) => c.startsWith('release')))
 })
+
+test('la dirección de antes (/recargas) lleva a /compras con lo mismo detrás', async () => {
+	const { shopPages } = await import('../worker/shop-web.ts')
+	const go = async (path: string, method = 'GET') => {
+		const url = new URL(`https://terminalp2p.com${path}`)
+		return shopPages(new Request(url, { method }), url, {} as never)
+	}
+	const a = (await go('/recargas'))!
+	assert.equal(a.status, 308)
+	assert.equal(a.headers.get('Location'), 'https://terminalp2p.com/compras')
+	const b = (await go('/recargas/p/sh-abcdefghij?k=xyz'))!
+	assert.equal(b.headers.get('Location'), 'https://terminalp2p.com/compras/p/sh-abcdefghij?k=xyz')
+	assert.equal((await go('/recargas/pedir', 'POST'))!.status, 308)
+	assert.equal(await go('/otra'), null)
+})
+
+test('la tienda abre con el paquete que eligieron en la portada (si se puede comprar)', async () => {
+	const { storeHtml } = await import('../worker/shop-web.ts')
+	const packs = [
+		{ id: 2, saldo: 500, price_usd: 2.52, available: 1 },
+		{ id: 4, saldo: 2000, price_usd: 9.79, available: 1 },
+		{ id: 6, saldo: 5000, price_usd: 24.25, available: 0 },
+	]
+	const checked = (html: string) => /id="pk(\d+)"[^>]*\bchecked\b/.exec(html)?.[1]
+	assert.equal(checked(storeHtml(packs, 4)), '4')
+	assert.match(storeHtml(packs, 4), /Pagar <b id="tot">9\.79<\/b> USD/)
+	// Agotado o que no existe: el primero que se puede comprar
+	assert.equal(checked(storeHtml(packs, 6)), '2')
+	assert.equal(checked(storeHtml(packs, 99)), '2')
+	assert.equal(checked(storeHtml(packs)), '2')
+})
