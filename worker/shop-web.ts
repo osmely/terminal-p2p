@@ -49,29 +49,66 @@ export async function shopWebhook(req: Request, env: ShopWebEnv, waitUntil: (p: 
 
 // ── La página pública ─────────────────────────────────────────────────
 
-const PAGE_CSS = `:root{--bg:#f6f7f9;--card:#fff;--line:#e3e6eb;--text:#121821;--muted:#677386;--accent:#2f6bff;--ok:#0d9668;--bad:#d72f48;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0e13;--card:#141a22;--line:#242c38;--text:#e8ecf2;--muted:#8a95a8;--accent:#5b8cff;--ok:#22c58f;--bad:#f25467;color-scheme:dark}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
-main{max-width:560px;margin:0 auto;padding:24px 16px 56px}h1{font-size:26px;margin:8px 0 4px;letter-spacing:-.02em}p.sub{color:var(--muted);margin:0 0 22px}
-.brand{display:inline-flex;align-items:center;gap:8px;font-weight:700;color:var(--text);text-decoration:none}.brand i{width:28px;height:28px;border-radius:8px;background:#4d7cff;display:grid;place-items:center}
-.pk{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px}
-.pk label{display:block;border:1.5px solid var(--line);border-radius:14px;background:var(--card);padding:14px;cursor:pointer}.pk input{display:none}
-.pk input:checked+label{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
-.pk b{display:block;font-size:22px}.pk span{color:var(--muted);font-size:14px}.pk .off{opacity:.45;cursor:not-allowed}
-.f{display:flex;flex-direction:column;gap:6px;margin:0 0 16px}.f span{font-size:14px;color:var(--muted)}
-input[type=tel]{height:48px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--text);padding:0 14px;font-size:18px}
-button,.btn{display:flex;align-items:center;justify-content:center;width:100%;height:50px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:600 17px inherit;cursor:pointer;text-decoration:none}
-button.ghost{background:var(--card);color:var(--text);border:1.5px solid var(--line)}button:disabled{opacity:.5}
-.note{color:var(--muted);font-size:14px}.err{color:var(--bad);font-size:14px;min-height:20px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:0 0 14px}
-.steps{list-style:none;padding:0;margin:0}.steps li{display:flex;gap:12px;align-items:center;padding:9px 0;color:var(--muted)}.steps li i{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-style:normal;font-size:13px;flex:none}
-.steps li.done{color:var(--text)}.steps li.done i{background:var(--ok);border-color:var(--ok);color:#fff}.steps li.now{color:var(--text);font-weight:600}.steps li.now i{border-color:var(--accent)}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}`
+// Mismos colores y letras que la web y el terminal (oscura de partida, clara si el teléfono la pide)
+const PAGE_CSS = `:root{--bg:#0a0d12;--surface:#10151c;--surface-2:#151b24;--line:#1e2733;--line-strong:#2a3545;--text:#e7ecf3;--text-2:#a9b4c3;--muted:#7a8799;--accent:#5b8cff;--accent-2:#8f6bff;--accent-bg:rgba(91,140,255,.14);--ok:#1fc28b;--ok-bg:rgba(31,194,139,.12);--bad:#f6465d;--mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;--sans:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color-scheme:dark}
+@media (prefers-color-scheme:light){:root{--bg:#f6f8fb;--surface:#fff;--surface-2:#f3f6fa;--line:#e3e8ef;--line-strong:#d3dae4;--text:#121821;--text-2:#3f4b5b;--muted:#6b7788;--accent:#2f6bff;--accent-2:#7a4dff;--accent-bg:rgba(47,107,255,.1);--ok:#0f9d6e;--ok-bg:rgba(15,157,110,.1);--bad:#d9304a;color-scheme:light}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+body{background:radial-gradient(600px 320px at 50% -120px,var(--accent-bg),transparent 70%) no-repeat,var(--bg)}
+main{max-width:520px;margin:0 auto;padding:18px 16px 120px}
+header{display:flex;align-items:center;justify-content:space-between;margin:0 0 28px}
+.brand{display:inline-flex;align-items:center;gap:9px;font-weight:700;letter-spacing:-.01em;color:var(--text);text-decoration:none}
+.brand i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:grid;place-items:center}
+.tag{font:500 12px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:4px 10px}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.03em;margin:0 0 8px;text-wrap:balance}
+.sub{color:var(--text-2);margin:0 0 26px}
+.lbl{display:block;font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.pk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 26px}
+.pk input{position:absolute;opacity:0;pointer-events:none}
+.pk label{position:relative;display:flex;flex-direction:column;gap:2px;border:1.5px solid var(--line);border-radius:16px;background:var(--surface);padding:16px 14px 14px;cursor:pointer;transition:border-color .15s,background .15s}
+.pk label:hover{border-color:var(--line-strong)}
+.pk input:checked+label{border-color:var(--accent);background:linear-gradient(var(--accent-bg),var(--accent-bg)),var(--surface)}
+.pk input:checked+label::after{content:'';position:absolute;top:12px;right:12px;width:18px;height:18px;border-radius:50%;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat}
+.pk input:focus-visible+label{outline:2px solid var(--accent);outline-offset:2px}
+.pk b{font:600 26px/1.1 var(--mono);letter-spacing:-.03em}
+.pk small{color:var(--muted);font-size:13px}
+.pk em{font:600 15px var(--mono);font-style:normal;color:var(--text);margin-top:10px}
+.pk .off{opacity:.4;cursor:not-allowed}.pk .off em{color:var(--muted);font-family:var(--sans);font-weight:500;font-size:14px}
+.tel{display:flex;align-items:center;height:56px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface);padding:0 16px;margin:0 0 8px;transition:border-color .15s}
+.tel:focus-within{border-color:var(--accent)}
+.tel span{font:500 19px var(--mono);color:var(--muted);margin-right:10px}
+.tel input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--text);font:500 19px var(--mono);letter-spacing:.04em}
+.err{color:var(--bad);font-size:14px;min-height:21px;margin:0 0 8px}
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 0;padding:0;list-style:none}
+.how li{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;font-size:13px;color:var(--text-2)}
+.how i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--surface-2);border:1px solid var(--line);font:600 13px var(--mono);font-style:normal;color:var(--accent)}
+.note{color:var(--muted);font-size:13px;text-align:center;margin:22px 0 0}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
+.bar>*{max-width:488px;margin:0 auto}
+button,.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:56px;border:0;border-radius:14px;background:var(--accent);color:#fff;font:600 17px var(--sans);cursor:pointer;text-decoration:none;box-shadow:0 10px 30px var(--accent-bg)}
+button b,.btn b{font-family:var(--mono)}
+button.ghost{background:var(--surface);color:var(--text);border:1.5px solid var(--line);box-shadow:none}
+button:disabled{opacity:.45;cursor:default}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:20px;margin:0 0 14px}
+.sum{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.sum b{font:600 30px/1 var(--mono);letter-spacing:-.03em}.sum span{font:600 17px var(--mono)}
+.sum small{display:block;color:var(--muted);font-size:14px;margin-top:6px;font-family:var(--mono)}
+.st{font-weight:600;font-size:17px;margin:0 0 14px}
+.steps{list-style:none;padding:0;margin:0}
+.steps li{position:relative;display:flex;gap:14px;align-items:center;padding:0 0 18px;color:var(--muted)}
+.steps li:last-child{padding:0}
+.steps li:not(:last-child)::before{content:'';position:absolute;left:13px;top:28px;bottom:2px;width:2px;background:var(--line)}
+.steps li.done:not(:last-child)::before{background:var(--ok)}
+.steps li i{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font:600 12px var(--mono);font-style:normal;flex:none;background:var(--surface)}
+.steps li.done{color:var(--text)}.steps li.done i{background:var(--ok);border-color:var(--ok);color:#fff}
+.steps li.now{color:var(--text);font-weight:600}.steps li.now i{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 4px var(--accent-bg)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.q{margin:0 0 12px;font-weight:600}`
 const LOGO = `<i><svg width="16" height="16" viewBox="0 0 32 32"><path d="M7 21l6-7 4.5 4L25 9" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></i>`
+const usd = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const pageHtml = (title: string, body: string) =>
+	`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a0d12"><title>${title} · Terminal P2P</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/vendor/fonts.css"><style>${PAGE_CSS}</style></head><body><main><header><a class="brand" href="/">${LOGO}Terminal P2P</a><span class="tag">Recargas</span></header>${body}</main></body></html>`
 const page = (title: string, body: string) =>
-	new Response(
-		`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Terminal P2P</title><link rel="icon" href="/favicon.svg"><style>${PAGE_CSS}</style></head><body><main><a class="brand" href="/">${LOGO}Terminal P2P</a>${body}</main></body></html>`,
-		{ headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
-	)
+	new Response(pageHtml(title, body), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })
 
 export async function shopPages(req: Request, url: URL, env: ShopWebEnv): Promise<Response | null> {
 	const p = url.pathname
@@ -106,34 +143,45 @@ export async function shopPages(req: Request, url: URL, env: ShopWebEnv): Promis
 
 async function storePage(env: ShopWebEnv, d: ShopDeps) {
 	const cfg = await loadConfig(env.DB)
-	if (!cfg.on) return page('Recargas', '<h1>Recargas de saldo</h1><p class="sub">La tienda está cerrada ahora mismo. Vuelve en un rato.</p>')
-	const packs = await availability(d)
+	return page('Recargas de saldo', storeHtml(cfg.on ? await availability(d) : null))
+}
+
+type Pack = { id: number; saldo: number; price_usd: number; available: number }
+
+// La tienda (null = cerrada). Aparte para poder verla sin base ni QvaPay
+export function storeHtml(packs: Pack[] | null) {
+	if (!packs) return '<h1>Recargas de saldo</h1><p class="sub">La tienda está cerrada ahora mismo. Vuelve en un rato.</p>'
+	const first = packs.findIndex((x) => x.available)
 	const cards = packs
 		.map(
 			(p, i) =>
-				`<div><input type="radio" name="pk" id="pk${p.id}" value="${p.id}" ${p.available ? '' : 'disabled'} ${i === packs.findIndex((x) => x.available) ? 'checked' : ''}><label for="pk${p.id}" class="${p.available ? '' : 'off'}"><b>${fmt(p.saldo)}</b><span>de saldo · ${p.available ? `${fmt(p.price_usd)} USD` : 'Agotado'}</span></label></div>`,
+				`<div><input type="radio" name="pk" id="pk${p.id}" value="${p.id}" data-usd="${usd(p.price_usd)}" ${p.available ? '' : 'disabled'} ${i === first ? 'checked' : ''}><label for="pk${p.id}" class="${p.available ? '' : 'off'}"><b>${fmt(p.saldo)}</b><small>de saldo</small><em>${p.available ? `${usd(p.price_usd)} USD` : 'Agotado'}</em></label></div>`,
 		)
 		.join('')
-	const any = packs.some((p) => p.available)
-	return page(
-		'Recargas de saldo',
-		`<h1>Recargas de saldo ETECSA</h1><p class="sub">Elige el paquete, pon el número y paga con QvaPay. Te avisamos cuando llegue.</p>
-		<form id="f"><div class="pk">${cards || '<p class="note">No hay paquetes ahora mismo.</p>'}</div>
-		<label class="f"><span>Número cubano que recibe el saldo</span><input type="tel" id="phone" inputmode="tel" placeholder="+53 5123 4567" autocomplete="tel" required></label>
-		<p class="err" id="err"></p><button id="go" ${any ? '' : 'disabled'}>${any ? 'Pagar con QvaPay' : 'Agotado por ahora'}</button>
-		<p class="note">El saldo llega como transferencia desde otra línea, normalmente en unos minutos. Si no hay quien lo mande, te devolvemos el dinero.</p></form>
+	const any = first >= 0
+	return `<h1>Recarga saldo a cualquier móvil cubano</h1><p class="sub">Pagas con QvaPay y te llega en minutos.</p>
+		<form id="f" novalidate><span class="lbl">Paquete</span><div class="pk">${cards || '<p class="sub">No hay paquetes ahora mismo.</p>'}</div>
+		<label class="lbl" for="phone">Número que recibe</label>
+		<div class="tel"><span>+53</span><input type="tel" id="phone" inputmode="numeric" placeholder="5123 4567" autocomplete="tel-national" maxlength="9"></div>
+		<p class="err" id="err"></p>
+		<ol class="how"><li><i>1</i>Pagas con QvaPay</li><li><i>2</i>Te mandan el saldo</li><li><i>3</i>Te llega al móvil</li></ol>
+		<p class="note">Si no se puede mandar, te devolvemos el dinero.</p>
+		<div class="bar"><button id="go" ${any ? '' : 'disabled'}>${any ? `Pagar <b id="tot">${usd(packs[first].price_usd)}</b> USD` : 'Agotado por ahora'}</button></div></form>
 		<script>
-		const f=document.getElementById('f'),err=document.getElementById('err'),go=document.getElementById('go')
-		f.onsubmit=async(e)=>{e.preventDefault();err.textContent='';go.disabled=true
-			const pk=f.querySelector('input[name=pk]:checked')
-			try{const r=await fetch('/recargas/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:document.getElementById('phone').value})})
+		const f=document.getElementById('f'),err=document.getElementById('err'),go=document.getElementById('go'),ph=document.getElementById('phone'),tot=document.getElementById('tot')
+		f.addEventListener('change',e=>{if(e.target.name==='pk'&&tot)tot.textContent=e.target.dataset.usd})
+		ph.addEventListener('input',()=>{let v=ph.value.replace(/\\D/g,'');if(v.length>8&&v.startsWith('53'))v=v.slice(2);v=v.slice(0,8);ph.value=v.length>4?v.slice(0,4)+' '+v.slice(4):v;err.textContent=''})
+		f.onsubmit=async(e)=>{e.preventDefault();err.textContent=''
+			const n=ph.value.replace(/\\D/g,'');if(!/^5\\d{7}$/.test(n)){err.textContent='Pon un móvil de 8 dígitos que empiece por 5';ph.focus();return}
+			const pk=f.querySelector('input[name=pk]:checked');go.disabled=true
+			try{const r=await fetch('/recargas/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:'+53'+n})})
 				const j=await r.json();if(!r.ok)throw new Error(j.error||'Algo falló')
 				try{localStorage.setItem('tp.recarga',JSON.stringify({id:j.id,k:j.key}))}catch{}
 				location.href='/recargas/p/'+j.id+'?k='+j.key+'&pagar=1'
 			}catch(x){err.textContent=x.message;go.disabled=false}}
-		</script>`,
-	)
+		</script>`
 }
+
 
 // Lo que ve el cliente de su pedido (sin el proveedor ni nada interno)
 function orderState(o: Order) {
@@ -157,26 +205,36 @@ function orderState(o: Order) {
 }
 
 function orderPage(o: Order, key: string) {
+	return page('Tu recarga', orderHtml(o, key))
+}
+
+const phoneText = (p: string) => {
+	const m = /^\+?53(\d{4})(\d{4})$/.exec(p.replace(/\s/g, ''))
+	return m ? `+53 ${m[1]} ${m[2]}` : p
+}
+
+export function orderHtml(o: Order, key: string) {
 	const s = orderState(o)
 	const steps = ['Pagado', 'Buscando quién lo mande', 'Mandando el saldo', 'Enviado']
-	return page(
-		'Tu recarga',
-		`<h1>Tu recarga</h1><p class="sub"><b>${fmt(o.saldo)}</b> de saldo al <b>${esc(o.phone)}</b> · ${fmt(o.price_usd)} USD</p>
-		<div class="card"><p id="txt" style="margin:0 0 10px;font-weight:600">${esc(s.text)}</p><ol class="steps" id="steps">${steps.map((t, i) => `<li class="${i < s.step || (i === 3 && s.step === 3) ? 'done' : i === s.step ? 'now' : ''}"><i>${i < s.step || (i === 3 && s.step === 3) ? '✓' : i + 1}</i>${t}</li>`).join('')}</ol></div>
-		<div id="pay">${s.invoice ? `<a class="btn" href="${esc(s.invoice)}" target="_blank" rel="noopener">Pagar con QvaPay</a><p class="note">Al pagar, esta página se actualiza sola.</p>` : ''}</div>
-		<div id="conf" ${s.canConfirm ? '' : 'hidden'} class="card"><p style="margin:0 0 10px">¿Te llegó el saldo?</p><div class="two"><button id="yes">Sí, me llegó</button><button id="no" class="ghost">No me llegó</button></div></div>
-		<p class="note">Guarda este enlace para seguir tu recarga. El saldo llega como transferencia desde otra línea.</p>
+	const li = (t: string, i: number, step: number) => {
+		const done = i < step || (i === 3 && step === 3)
+		return `<li class="${done ? 'done' : i === step ? 'now' : ''}"><i>${done ? '✓' : i + 1}</i>${t}</li>`
+	}
+	return `<h1>Tu recarga</h1><p class="sub">Esta página se actualiza sola. Guarda el enlace.</p>
+		<div class="card sum"><div><b>${fmt(o.saldo)}</b><small>de saldo al ${esc(phoneText(o.phone))}</small></div><span>${usd(o.price_usd)} USD</span></div>
+		<div class="card"><p class="st" id="txt">${esc(s.text)}</p><ol class="steps" id="steps">${steps.map((t, i) => li(t, i, s.step)).join('')}</ol></div>
+		<div id="conf" ${s.canConfirm ? '' : 'hidden'} class="card"><p class="q">¿Te llegó el saldo?</p><div class="two"><button id="yes">Sí, llegó</button><button id="no" class="ghost">No llegó</button></div></div>
+		<div class="bar" id="pay" ${s.invoice ? '' : 'hidden'}><a class="btn" href="${esc(s.invoice ?? '#')}" target="_blank" rel="noopener">Pagar <b>${usd(o.price_usd)}</b> USD con QvaPay</a></div>
 		<script>
 		const id=${JSON.stringify(o.id)},k=${JSON.stringify(key)},steps=${JSON.stringify(steps)}
 		if(new URLSearchParams(location.search).get('pagar')&&${JSON.stringify(!!s.invoice)}){window.open(${JSON.stringify(s.invoice ?? '')},'_blank')}
 		async function load(){try{const r=await fetch('/recargas/p/'+id+'/estado?k='+k);if(!r.ok)return;const s=await r.json()
 			document.getElementById('txt').textContent=s.text
 			document.getElementById('steps').innerHTML=steps.map((t,i)=>{const d=i<s.step||(i===3&&s.step===3);return '<li class="'+(d?'done':i===s.step?'now':'')+'"><i>'+(d?'✓':i+1)+'</i>'+t+'</li>'}).join('')
-			if(!s.invoice)document.getElementById('pay').innerHTML=''
+			document.getElementById('pay').hidden=!s.invoice
 			document.getElementById('conf').hidden=!s.canConfirm}catch{}}
 		async function say(got){await fetch('/recargas/p/'+id+'/confirmar?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({got})});load()}
 		document.getElementById('yes').onclick=()=>say(true);document.getElementById('no').onclick=()=>say(false)
 		setInterval(load,10000)
-		</script>`,
-	)
+		</script>`
 }
