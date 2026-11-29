@@ -76,6 +76,22 @@ interface Seen {
 }
 
 // Una toma de la orden inteligente o del radar. pay: comprando, a quién pagar, cuánto y hasta cuándo
+// La firma del terminal en el chat de cada operación: una línea al final de lo que el terminal escribe por ti. Se quita
+// en «Mi cuenta» (tp.chatSign = '0', en este navegador). Sin firma, el terminal solo manda lo necesario (tus datos al vender)
+export const CHAT_SIGN = '⚡ Opero con Terminal P2P · terminalp2p.com'
+export function chatSignOn() {
+	try {
+		return (globalThis as { localStorage?: Storage }).localStorage?.getItem('tp.chatSign') !== '0'
+	} catch {
+		return true
+	}
+}
+export const signed = (text: string) => (chatSignOn() ? `${text}\n${CHAT_SIGN}` : text)
+// El saludo al comprar (tomar una venta) y cuando alguien toma tu oferta: solo con la firma puesta
+const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent = false) => {
+	if (!chatSignOn()) return
+	void acc.client.sendChat(offer, signed(text).slice(0, 599), order ?? undefined, urgent).catch(() => {})
+}
 type Pay = { details: { name: string; value: string }[]; expiresAt: string | null; coinAmount: number }
 // code: el de QvaPay o el nuestro (p. ej. TP_ACCOUNT_RESTRICTED: tu cuenta tiene limitado el terminal)
 type TakeStep = { offer: string; user: string; status: 'pending' | 'taken' | 'skipped' | 'failed' | 'stuck'; order: string | null; error?: string; code?: string; pay?: Pay }
@@ -354,6 +370,8 @@ export class Broker {
 		// Con la hora real (clock.js corrige un reloj adelantado): si no, «se acaba el plazo» salía tarde o nunca
 		const alerts = tradeAlerts(seen.last, trades, (globalThis as { nowMs?: () => number }).nowMs?.() ?? Date.now(), seen.sent, openOffers)
 		for (const a of alerts) seen.sent.add(a.key)
+		// Alguien tomó una oferta tuya: un saludo con la firma (una vez por trato: el aviso no se repite)
+		for (const a of alerts) if (a.kind === 'taken') greet(acc, a.offer, a.order, 'Hola, gracias por tomar mi oferta.')
 		// Si un chat no se pudo leer, se conserva su resumen anterior para no avisar dos veces
 		const prevChat = new Map(seen.last?.trades.map((t) => [t.id, t.chat]))
 		for (const t of trades) if (t.chat === null) t.chat = prevChat.get(t.id) ?? null
@@ -606,13 +624,13 @@ export class Broker {
 		// Vendiendo, el comprador recibe tus datos por el chat
 		let chatSent: boolean | undefined
 		if (side === 'sell') {
-			const text = `Hola. Vendo ${t.amount} QUSD desde Terminal P2P. Págame aquí:\n${details.map((d) => `${d.label}: ${d.value}`).join('\n')}`
+			const text = signed(`Hola. Vendo ${t.amount} QUSD desde Terminal P2P. Págame aquí:\n${details.map((d) => `${d.label}: ${d.value}`).join('\n')}`)
 			chatSent = await acc.client
 				.sendChat(t.offer, text.slice(0, 599), held.order ?? undefined, urgent)
 				.then(() => true)
 				.catch(() => false)
 			if (!chatSent) notes.push(tl('routes.chatNotSent', { user }))
-		}
+		} else greet(acc, t.offer, held.order, `Hola. Te compro ${t.amount} QUSD desde Terminal P2P. Te pago ahora mismo.`, urgent)
 		return { step, notes, chatSent, applyMs }
 	}
 
@@ -712,6 +730,8 @@ export class Broker {
 			if (!(amount >= min && amount <= max)) return json(400, { error: tl('routes.amountBetween', { min: String(min), max: String(max) }) })
 		}
 		const r = await acc.client.applyOffer(o.uuid, amount, { coin: o.coin, side: o.type, usd: amount ?? num(o.amount) })
+		// Comprando (tomas una venta): un saludo con la firma. Vendiendo, tus datos van luego en su propio mensaje
+		if (o.type === 'sell') greet(acc, o.uuid, r.order, `Hola. Te compro ${amount ?? num(o.amount)} QUSD desde Terminal P2P. Te pago ahora mismo.`)
 		return json(200, { ok: true, offer: o.uuid, order: r.order ?? null, message: tl('routes.taken') })
 	}
 
@@ -883,7 +903,7 @@ export class Broker {
 		this.swapQuotes.delete(`sell:${o.coin}`)
 		const order = r.order ?? undefined
 		// Si el chat falla, la orden ya está tomada: se avisa para que los mande a mano
-		const text = `Hola. Vendo ${amount} QUSD desde Terminal P2P. Págame aquí:\n${details.map((d: { label: string; value: string }) => `${d.label}: ${d.value}`).join('\n')}`
+		const text = signed(`Hola. Vendo ${amount} QUSD desde Terminal P2P. Págame aquí:\n${details.map((d: { label: string; value: string }) => `${d.label}: ${d.value}`).join('\n')}`)
 		const chatSent = await acc.client
 			.sendChat(o.uuid, text.slice(0, 599), order)
 			.then(() => true)

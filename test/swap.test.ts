@@ -5,6 +5,10 @@ import { Broker, bestSwap, dropOutliers, type AccountStore } from '../src/broker
 import type { QvaPayClient } from '../src/qvapay/client.ts'
 import type { ListParams, P2POffer } from '../src/qvapay/types.ts'
 
+// Sin la firma en el chat (sus saludos tienen su propia prueba al final): estas pruebas miran las llamadas exactas
+const signBox = new Map<string, string>([['tp.chatSign', '0']])
+;(globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => signBox.get(k) ?? null }
+
 const vip = (username: string) => ({ uuid: `u-${username}`, username, vip: true, golden_check: true, rating_avg: 4.9, rating_count: 100, _count: { P2P: 900, P2P_Peer: 100 } })
 
 // QvaPay simulado con ofertas de compra de cuentas VIP en CUP Transferencia
@@ -452,4 +456,18 @@ test('Vender ya: también a un comprador que no es VIP (y sigue sin liberar nada
 	assert.equal(r.status, 200)
 	assert.ok(fake.calls[0].startsWith('apply:v2:100:'))
 	assert.ok(!fake.calls.includes('received'))
+})
+
+test('firma en el chat: comprando saluda con la firma; vendiendo la firma va al final de tus datos', async () => {
+	signBox.delete('tp.chatSign')
+	try {
+		const { fake, post } = await smartSetup()
+		await post(buyOrder)
+		// El saludo sale sin esperar (para no frenar la toma): se le da un momento
+		await new Promise((r) => setTimeout(r, 10))
+		const chats = fake.calls.filter((c) => c.startsWith('chat:'))
+		assert.deepEqual(chats, ['chat:s1:Hola. Te compro 20 QUSD desde Terminal P2P. Te pago ahora mismo.\n⚡ Opero con Terminal P2P · terminalp2p.com', 'chat:s2:Hola. Te compro 70 QUSD desde Terminal P2P. Te pago ahora mismo.\n⚡ Opero con Terminal P2P · terminalp2p.com'])
+	} finally {
+		signBox.set('tp.chatSign', '0')
+	}
 })
