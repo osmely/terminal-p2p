@@ -29,8 +29,11 @@ export interface ShopConfig {
 	minDays: number
 	// Minutos que una oferta puede estar publicada sin que nadie la tome; luego se quita y el pedido queda para devolver
 	publishMin: number
+	// Ofertas abiertas a la vez en la cuenta de la tienda (QvaPay limita cuántas puede tener una cuenta). Los pedidos que
+	// pasan de ahí esperan en cola, por orden, a que se cierre una (las relámpago se toman en segundos)
+	maxOffers: number
 }
-export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30 }
+export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 3 }
 const ALLOWED = { minOps: [0, 5, 10, 25, 50, 100], minRating: [0, 4, 4.5], minDays: [0, 7, 30, 90, 180, 365] }
 
 export interface ShopEnv extends AlertEnv {
@@ -131,11 +134,13 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 		minRating: n('minRating'),
 		minDays: n('minDays'),
 		publishMin: Math.round(n('publishMin')),
+		maxOffers: Math.round(n('maxOffers')),
 	}
 	if (!(c.autoReleaseMin >= 1 && c.autoReleaseMin <= 1440)) return 'La liberación automática: de 1 a 1,440 minutos'
 	if (!(c.payRate >= 150 && c.payRate <= 400)) return 'Lo que paga la tienda: de 150 a 400 de saldo por QUSD'
 	if (!ALLOWED.minOps.includes(c.minOps) || !ALLOWED.minRating.includes(c.minRating) || !ALLOWED.minDays.includes(c.minDays)) return 'Esos requisitos no los acepta QvaPay'
 	if (!(c.publishMin >= 5 && c.publishMin <= 600)) return 'El tiempo publicada sin que la tomen: de 5 a 600 minutos'
+	if (!(c.maxOffers >= 1 && c.maxOffers <= 50)) return 'Ofertas a la vez: de 1 a 50'
 	return c
 }
 export const saveConfig = (db: D1, c: ShopConfig, now: number) =>
@@ -264,6 +269,11 @@ export async function publish(d: ShopDeps, o: Order, now: number): Promise<boole
 	const db = d.env.DB
 	if (o.status !== 'paid' || !d.qp) return false
 	const cfg = await loadConfig(db)
+	// En cola si la cuenta ya tiene todas las ofertas abiertas que le caben (y por orden: antes los pedidos más viejos)
+	const open = (await db.prepare("SELECT COUNT(*) AS n FROM shop_orders WHERE status IN ('published','taken','supplier_paid','complaint') AND offer IS NOT NULL").first<{ n: number }>())?.n ?? 0
+	if (open >= cfg.maxOffers) return false
+	const older = await db.prepare("SELECT 1 AS x FROM shop_orders WHERE status = 'paid' AND paid_at < ? LIMIT 1").bind(o.paid_at ?? now).first()
+	if (older) return false
 	const requirements: Requirements = {}
 	if (cfg.minOps) requirements.min_completed = cfg.minOps
 	if (cfg.minRating) requirements.min_rating = cfg.minRating
@@ -352,7 +362,8 @@ export async function tick(d: ShopDeps, now: number) {
 				continue
 			}
 			if (o.status === 'paid') {
-				await publish(d, o, now)
+				if (!(await publish(d, o, now)) && now - (o.paid_at ?? now) > 15 * 60_000)
+					await alertOnce(d, o, 'queued', `un pedido de ${fmtSaldo(o.saldo)} de saldo lleva más de 15 minutos en cola: la cuenta de la tienda tiene todas sus ofertas abiertas (libera las pendientes o sube «Ofertas a la vez»).`, now)
 				continue
 			}
 			if (!d.qp || !o.offer) continue

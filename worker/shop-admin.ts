@@ -14,7 +14,7 @@ const bad = (t: string) => `<p class="note">${esc(t)}</p>`
 
 const STATUS: Record<string, [string, string]> = {
 	pending: ['Sin pagar', ''],
-	paid: ['Por publicar', 'requested'],
+	paid: ['En cola', 'requested'],
 	published: ['Oferta publicada', 'requested'],
 	taken: ['La tomaron: mandando', 'requested'],
 	supplier_paid: ['Marcó pagado: liberar', 'approved'],
@@ -40,7 +40,7 @@ export async function shopAction(env: ShopWebEnv, action: string, f: FormData, n
 	try {
 		if (action === 'shop-config') {
 			const c = cleanConfig(
-				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin') },
+				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers') },
 				await loadConfig(db),
 			)
 			if (typeof c === 'string') return bad(c)
@@ -107,6 +107,7 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		${field('minRating', 'Requisito: estrellas', sel('minRating', [0, 4, 4.5], cfg.minRating, (v) => (v ? `${v}★ o más` : 'Sin requisito')), 'Lo hace cumplir QvaPay')}
 		${field('minDays', 'Requisito: antigüedad', sel('minDays', [0, 7, 30, 90, 180, 365], cfg.minDays, (v) => (v ? `${v} días o más` : 'Sin requisito')), 'Días de la cuenta')}
 		${field('publishMin', 'Publicada sin que la tomen', num('publishMin', cfg.publishMin), 'Minutos; luego se quita y queda para devolver')}
+		${field('maxOffers', 'Ofertas a la vez', num('maxOffers', cfg.maxOffers), 'Las que deja QvaPay en la cuenta de la tienda; los demás pedidos esperan en cola')}
 		${field('release', 'Liberación', `<select name="release"><option value="manual"${cfg.release === 'manual' ? ' selected' : ''}>Manual (desde aquí)</option><option value="auto"${cfg.release === 'auto' ? ' selected' : ''}>Automática</option></select>`, 'Automática: al confirmar el cliente o al pasar el tiempo sin queja')}
 		${field('autoReleaseMin', 'Liberación automática a los', num('autoReleaseMin', cfg.autoReleaseMin), 'Minutos sin queja')}
 		<div style="flex:1 1 100%"><button>Guardar</button></div></form>`,

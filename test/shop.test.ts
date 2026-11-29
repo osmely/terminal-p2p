@@ -84,6 +84,7 @@ test('la configuración: requisitos que acepta QvaPay y lo que paga la tienda', 
 	assert.equal(typeof cleanConfig({ payRate: '1000' }, DEFAULTS), 'string')
 	const c = cleanConfig({ minOps: '50', minRating: '4', minDays: '0', payRate: '285' }, DEFAULTS)
 	assert.deepEqual(c, { ...DEFAULTS, minOps: 50, minRating: 4, minDays: 0, payRate: 285 })
+	assert.equal(typeof cleanConfig({ maxOffers: '0' }, DEFAULTS), 'string')
 	// 5,000 a 280 de saldo por QUSD: 17.86 (redondeado arriba)
 	assert.equal(payOf(5000, DEFAULTS), 17.86)
 })
@@ -216,4 +217,26 @@ test('modo automático: libera al confirmar el cliente o al pasar el tiempo; con
 	assert.equal((await orderOf(db as never, a.id))!.status, 'confirmed')
 	assert.equal((await orderOf(db as never, b.id))!.status, 'released')
 	assert.equal((await orderOf(db as never, c.id))!.status, 'complaint')
+})
+
+test('cola: no más ofertas a la vez de las que caben en la cuenta, y por orden', async () => {
+	const { db, d, f, now } = await setup()
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), maxOffers: 2 }, now)
+	const ids: string[] = []
+	for (let i = 0; i < 3; i++) {
+		const { id } = await createOrder(d, P1000, `5222333${i}`, 'https://terminalp2p.com', now)
+		ids.push(id)
+		f.paid.add(id)
+	}
+	await tick(d, now)
+	const st = async () => Promise.all(ids.map(async (id) => (await orderOf(db as never, id))!.status))
+	assert.deepEqual(await st(), ['published', 'published', 'paid'])
+	// Se cierra una (la toman, la pagan, se libera): entra la de la cola
+	const first = (await orderOf(db as never, ids[0]))!.offer!
+	f.take(first)
+	f.offers.get(first)!.status = 'paid'
+	await tick(d, now + 60_000)
+	await adminAction(d, ids[0], 'release', '', now + 60_000)
+	await tick(d, now + 120_000)
+	assert.deepEqual(await st(), ['released', 'published', 'published'])
 })
