@@ -1,7 +1,7 @@
 // La tienda de recargas hacia fuera: la página pública (terminalp2p.com/recargas) y la de cada pedido, el aviso de pago de
 // QvaPay y la vuelta de cada minuto. La lógica está en shop.ts
 import { QvaPayClient } from '../src/qvapay/client.ts'
-import { availability, confirm, createOrder, loadConfig, orderOf, ShopError, tick, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
+import { availability, confirm, createOrder, followPrices, loadConfig, orderOf, ShopError, tick, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
 
 export type ShopWebEnv = ShopEnv
 
@@ -23,11 +23,15 @@ let tickAt = 0
 async function softTick(env: ShopWebEnv, now: number) {
 	if (now - tickAt < 20_000) return
 	tickAt = now
-	await tick(shopDeps(env), now).catch((err) => console.error(`tienda: ${(err as Error).message}`))
+	const d = shopDeps(env)
+	await tick(d, now).catch((err) => console.error(`tienda: ${(err as Error).message}`))
+	await followPrices(d, now).catch((err) => console.error(`tienda precios: ${(err as Error).message}`))
 }
 export async function shopCron(env: ShopWebEnv, now: number) {
 	tickAt = now
-	await tick(shopDeps(env), now)
+	const d = shopDeps(env)
+	await tick(d, now)
+	await followPrices(d, now).catch((err) => console.error(`tienda precios: ${(err as Error).message}`))
 }
 
 // ── El aviso de pago de QvaPay ────────────────────────────────────────

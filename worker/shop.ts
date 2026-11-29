@@ -32,8 +32,12 @@ export interface ShopConfig {
 	// Ofertas abiertas a la vez en la cuenta de la tienda (QvaPay limita cuántas puede tener una cuenta). Los pedidos que
 	// pasan de ahí esperan en cola, por orden, a que se cierre una (las relámpago se toman en segundos)
 	maxOffers: number
+	// Precio para el cliente igual al de la tienda de QvaPay (se lee cada hora); los paquetes que ella no tiene, a mano
+	follow: boolean
+	// Margen mínimo sobre lo que paga la tienda (USD): si QvaPay baja de ahí, el precio se queda en ese mínimo
+	minMargin: number
 }
-export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2 }
+export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, minMargin: 0.1 }
 const ALLOWED = { minOps: [0, 5, 10, 25, 50, 100], minRating: [0, 4, 4.5], minDays: [0, 7, 30, 90, 180, 365] }
 
 export interface ShopEnv extends AlertEnv {
@@ -56,6 +60,8 @@ export interface Package {
 	pay_qusd: number
 	active: number
 	updated_at: number
+	ref_usd?: number | null
+	ref_at?: number | null
 }
 // pending: esperando el pago · paid: pagado, por publicar la oferta · published: la oferta está en el P2P ·
 // taken: alguien la tomó y tiene que mandar el saldo · supplier_paid: dice que lo mandó · released: liberado ·
@@ -135,12 +141,15 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 		minDays: n('minDays'),
 		publishMin: Math.round(n('publishMin')),
 		maxOffers: Math.round(n('maxOffers')),
+		follow: b.follow === undefined ? prev.follow : b.follow === true || b.follow === '1',
+		minMargin: Math.round(n('minMargin') * 100) / 100,
 	}
 	if (!(c.autoReleaseMin >= 1 && c.autoReleaseMin <= 1440)) return 'La liberación automática: de 1 a 1,440 minutos'
 	if (!(c.payRate >= 150 && c.payRate <= 400)) return 'Lo que paga la tienda: de 150 a 400 de saldo por QUSD'
 	if (!ALLOWED.minOps.includes(c.minOps) || !ALLOWED.minRating.includes(c.minRating) || !ALLOWED.minDays.includes(c.minDays)) return 'Esos requisitos no los acepta QvaPay'
 	if (!(c.publishMin >= 5 && c.publishMin <= 600)) return 'El tiempo publicada sin que la tomen: de 5 a 600 minutos'
 	if (!(c.maxOffers >= 1 && c.maxOffers <= 50)) return 'Ofertas a la vez: de 1 a 50'
+	if (!(c.minMargin >= 0 && c.minMargin <= 10)) return 'El margen mínimo: de 0 a 10 USD'
 	return c
 }
 export const saveConfig = (db: D1, c: ShopConfig, now: number) =>
@@ -160,6 +169,61 @@ export async function savePackage(db: D1, p: { id?: number; saldo: unknown; pric
 	const active = p.active === undefined ? 1 : p.active === true || p.active === '1' ? 1 : 0
 	if (p.id) await db.prepare('UPDATE shop_packages SET saldo = ?, price_usd = ?, active = ?, updated_at = ? WHERE id = ?').bind(saldo, price, active, now, p.id).run()
 	else await db.prepare('INSERT INTO shop_packages (saldo, price_usd, pay_qusd, active, updated_at) VALUES (?, ?, 0, ?, ?)').bind(saldo, price, active, now).run()
+}
+
+// ── Los precios de la tienda de QvaPay ────────────────────────────────
+
+// Su catálogo público de Cubacel (sin token; 30 consultas por minuto por IP). Los planes de saldo vienen como
+// «PLAN de SALDO» de tipo P2P, con el saldo en external_amount. Devuelve saldo → precio (USD), o null si no se pudo leer
+export async function qvapayPrices(fetcher: typeof fetch = fetch): Promise<Map<number, number> | null> {
+	try {
+		const r = await fetcher(`${QVAPAY}/store/topup-catalog?country=CU&brand=Cubacel`, { headers: { Accept: 'application/json' } })
+		if (!r.ok) return null
+		const j = (await r.json()) as { offers?: { name?: string; sub_type?: string; external?: boolean; external_amount?: number; price?: number }[] }
+		const m = new Map<number, number>()
+		for (const o of j.offers ?? []) {
+			const saldo = Number(o.external_amount)
+			const price = Number(o.price)
+			if (o.external || !/saldo/i.test(o.name ?? '') || !(saldo > 0) || !(price > 0)) continue
+			m.set(saldo, Math.round(price * 100) / 100)
+		}
+		return m.size ? m : null
+	} catch {
+		return null
+	}
+}
+
+const FOLLOW_EVERY = 3_600_000
+const FOLLOW_RETRY = 600_000
+let followTried = 0
+// Una vez por hora: cada paquete que QvaPay también vende queda a su precio (nunca por debajo de lo que paga la tienda
+// más el margen mínimo). Si lleva más de 6 h sin poder leerlos, avisa una vez al día
+export async function followPrices(d: ShopDeps, now: number, force = false) {
+	const db = d.env.DB
+	const cfg = await loadConfig(db)
+	if (!cfg.follow) return null
+	if (!force && now - followTried < FOLLOW_RETRY) return null
+	const last = (await db.prepare('SELECT MAX(ref_at) AS t FROM shop_packages').first<{ t: number | null }>())?.t ?? 0
+	if (!force && now - last < FOLLOW_EVERY) return null
+	followTried = now
+	const ref = await qvapayPrices(d.fetcher)
+	if (!ref) {
+		if (now - last > 6 * FOLLOW_EVERY) await alertOnce(d, { id: 'precios' }, `prices-fail-${Math.floor(now / 86_400_000)}`, 'no pude leer los precios de la tienda de QvaPay. Los precios se quedan como estaban.', now)
+		return null
+	}
+	let changed = 0
+	for (const p of await listPackages(db, true)) {
+		const theirs = ref.get(p.saldo)
+		if (theirs === undefined) {
+			if (p.ref_usd != null) await db.prepare('UPDATE shop_packages SET ref_usd = NULL, ref_at = NULL WHERE id = ?').bind(p.id).run()
+			continue
+		}
+		const floor = Math.round((payOf(p.saldo, cfg) + cfg.minMargin) * 100) / 100
+		const price = Math.max(theirs, floor)
+		if (price !== p.price_usd) changed++
+		await db.prepare('UPDATE shop_packages SET ref_usd = ?, ref_at = ?, price_usd = ?, updated_at = CASE WHEN price_usd = ? THEN updated_at ELSE ? END WHERE id = ?').bind(theirs, now, price, price, now, p.id).run()
+	}
+	return { changed, ref }
 }
 
 // ── Lo que hay para vender ────────────────────────────────────────────

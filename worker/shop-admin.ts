@@ -3,11 +3,12 @@
 // las acciones. Las acciones las recibe el panel (worker/pro.ts) y vuelven con su aviso
 import { pageHead, panel } from './admin.ts'
 import { inCuba } from './rates.ts'
-import { adminAction, availability, cleanConfig, listPackages, loadConfig, orderOf, payOf, saveConfig, savePackage, ShopError, storeBalance, type Order } from './shop.ts'
+import { adminAction, availability, cleanConfig, followPrices, listPackages, loadConfig, orderOf, payOf, saveConfig, savePackage, ShopError, storeBalance, type Order } from './shop.ts'
 import { shopDeps, type ShopWebEnv } from './shop-web.ts'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const n2 = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+const ago = (ms: number) => (ms < 90_000 ? 'hace un momento' : ms < 5_400_000 ? `hace ${Math.round(ms / 60_000)} min` : `hace ${Math.round(ms / 3_600_000)} h`)
 const when = (ms: number | null) => (ms ? inCuba(ms).toLocaleString('es', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 const ok = (t: string) => `<p class="ok">${t}</p>`
 const bad = (t: string) => `<p class="note">${esc(t)}</p>`
@@ -40,12 +41,18 @@ export async function shopAction(env: ShopWebEnv, action: string, f: FormData, n
 	try {
 		if (action === 'shop-config') {
 			const c = cleanConfig(
-				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers') },
+				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers'), follow: f.get('follow') === '1', minMargin: s('minMargin') },
 				await loadConfig(db),
 			)
 			if (typeof c === 'string') return bad(c)
 			await saveConfig(db, c, now)
+			if (c.follow) await followPrices(shopDeps(env), now, true)
 			return ok(`Tienda ${c.on ? '<b>abierta</b>' : '<b>cerrada</b>'} · paga ${c.payRate} de saldo por QUSD · liberación ${c.release === 'manual' ? 'manual' : 'automática'}.`)
+		}
+		if (action === 'shop-follow') {
+			const r = await followPrices(shopDeps(env), now, true)
+			if (!r) return bad((await loadConfig(db)).follow ? 'No pude leer los precios de la tienda de QvaPay ahora. Prueba en un rato.' : 'Seguir los precios de QvaPay está apagado en la configuración.')
+			return ok(`Precios de QvaPay leídos: ${r.changed ? `${r.changed} paquete${r.changed === 1 ? '' : 's'} cambiaron de precio` : 'ningún precio cambió'}.`)
 		}
 		if (action === 'shop-package') {
 			await savePackage(db, { id: Number(s('id')) || undefined, saldo: s('saldo'), price_usd: s('price'), active: f.get('active') === '1' }, now)
@@ -102,6 +109,8 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		'Configuración',
 		`<form method="post" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start"><input type="hidden" name="action" value="shop-config">
 		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="on" value="1" style="width:18px;height:18px"${cfg.on ? ' checked' : ''}><b>Tienda abierta</b> <span class="note">La página /recargas acepta pedidos</span></label>
+		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="follow" value="1" style="width:18px;height:18px"${cfg.follow ? ' checked' : ''}><b>Mismos precios que la tienda de QvaPay</b> <span class="note">Se leen cada hora; los paquetes que ella no tiene, a mano</span></label>
+		${field('minMargin', 'Margen mínimo', num('minMargin', cfg.minMargin, '0.01'), 'USD sobre lo que paga la tienda; si QvaPay baja de ahí, el precio se queda aquí')}
 		${field('payRate', 'Paga a quien lo manda', num('payRate', cfg.payRate, '0.1'), 'Saldo por QUSD (@skymind paga unos 265: algo más y la toman antes)')}
 		${field('minOps', 'Requisito: operaciones', sel('minOps', [0, 5, 10, 25, 50, 100], cfg.minOps, (v) => (v ? `${v} o más` : 'Sin requisito')), 'Para poder tomar la oferta')}
 		${field('minRating', 'Requisito: estrellas', sel('minRating', [0, 4, 4.5], cfg.minRating, (v) => (v ? `${v}★ o más` : 'Sin requisito')), 'Lo hace cumplir QvaPay')}
@@ -113,13 +122,14 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		<div style="flex:1 1 100%"><button>Guardar</button></div></form>`,
 	)
 
+	const refAt = Math.max(0, ...packs.map((p) => p.ref_at ?? 0))
 	const grid = 'display:grid;grid-template-columns:110px 120px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:8px 14px'
 	const pkRow = (p: (typeof packs)[number]) => {
 		const pay = payOf(p.saldo, cfg)
 		const a = avail.find((x) => x.id === p.id)?.available
 		return `<tr><td colspan="5" style="padding:0"><form method="post" style="${grid}"><input type="hidden" name="action" value="shop-package"><input type="hidden" name="id" value="${p.id}">
 			<input name="saldo" type="number" value="${p.saldo}" title="Saldo"><input name="price" type="number" step="0.01" value="${p.price_usd}" title="Precio para el cliente (USD)">
-			<span class="note" style="white-space:normal;line-height:1.3">paga ${n2(pay)} QUSD · margen <b>${n2(p.price_usd - pay)}</b> · ${a ? '<b class="ok">a la venta</b>' : p.active ? 'sin saldo en la tienda' : 'apagado'}</span>
+			<span class="note" style="white-space:normal;line-height:1.3">${cfg.follow ? (p.ref_usd != null ? `QvaPay <b>${n2(p.ref_usd)}</b> · ` : 'QvaPay no lo tiene: a mano · ') : ''}paga ${n2(pay)} QUSD · margen <b>${n2(p.price_usd - pay)}</b> · ${a ? '<b class="ok">a la venta</b>' : p.active ? 'sin saldo en la tienda' : 'apagado'}</span>
 			<label class="note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="active" value="1"${p.active ? ' checked' : ''}>activo</label><button class="ghost">Guardar</button></form></td></tr>`
 	}
 	const packagesPanel = panel(
@@ -127,7 +137,7 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		`<div class="wrap"><table><thead><tr><th style="text-align:left" colspan="5">Saldo · precio para el cliente (USD)</th></tr></thead><tbody>${packs.map(pkRow).join('')}
 		<tr><td colspan="5" style="padding:0"><form method="post" style="${grid}"><input type="hidden" name="action" value="shop-package">
 			<input name="saldo" type="number" placeholder="Saldo" required><input name="price" type="number" step="0.01" placeholder="USD" required><span class="note">Nuevo paquete</span><input type="hidden" name="active" value="1"><span></span><button>Añadir</button></form></td></tr></tbody></table></div>`,
-		{ flush: true, sub: `Lo que paga la tienda sale del saldo y de los ${n2(cfg.payRate)} de saldo por QUSD de la configuración. Un paquete se vende si la tienda tiene saldo para su oferta.` },
+		{ flush: true, actions: cfg.follow ? `<form method="post"><input type="hidden" name="action" value="shop-follow"><button class="ghost">Leer precios de QvaPay</button></form>` : '', sub: `${cfg.follow ? `Precio igual al de la tienda de QvaPay${refAt ? ` (leído ${ago(now - refAt)})` : ''}. ` : ''}Lo que paga la tienda sale del saldo y de los ${n2(cfg.payRate)} de saldo por QUSD de la configuración. Un paquete se vende si la tienda tiene saldo para su oferta.` },
 	)
 	return `${pageHead('Tienda de recargas', 'Recargas de saldo ETECSA en terminalp2p.com/recargas. Como la tienda de QvaPay: cada pedido es una oferta en el P2P con el número del cliente, y la cumple quien la toma.', '<a class="btn" href="https://terminalp2p.com/recargas" target="_blank" rel="noopener">Ver la tienda</a>')}${flash}${cards}${attentionPanel}${ordersPanel}${configPanel}${packagesPanel}`
 }

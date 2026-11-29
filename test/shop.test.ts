@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { CreateOfferBody, P2POffer } from '../src/qvapay/types.ts'
-import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, loadConfig, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, followPrices, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
 
 function memD1() {
 	const db = new DatabaseSync(':memory:')
@@ -239,4 +239,43 @@ test('cola: no más ofertas a la vez de las que caben en la cuenta, y por orden'
 	await adminAction(d, ids[0], 'release', '', now + 60_000)
 	await tick(d, now + 120_000)
 	assert.deepEqual(await st(), ['released', 'published', 'published'])
+})
+
+// El catálogo público de QvaPay para Cubacel, recortado: planes de saldo (P2P) y otros que no son saldo
+const CATALOG = {
+	offers: [
+		{ name: 'NAUTA PLUS', sub_type: 'EXTERIOR', external: true, external_amount: 15, price: 8.59 },
+		{ name: 'PLAN de SALDO', sub_type: 'P2P', external: false, external_amount: 500, price: 2.6 },
+		{ name: 'PLAN de SALDO', sub_type: 'P2P', external: false, external_amount: 1000, price: 5.1 },
+		{ name: 'PLAN de SALDO', sub_type: 'P2P', external: false, external_amount: 5000, price: 25 },
+	],
+}
+const catalogFetch = (body: unknown, ok = true) => (async () => (ok ? Response.json(body) : new Response('no', { status: 503 }))) as unknown as typeof fetch
+
+test('precios de QvaPay: solo los planes de saldo, por cantidad de saldo', async () => {
+	const m = await qvapayPrices(catalogFetch(CATALOG))
+	assert.deepEqual([...m!.entries()], [[500, 2.6], [1000, 5.1], [5000, 25]])
+	assert.equal(await qvapayPrices(catalogFetch(null, false)), null)
+	assert.equal(await qvapayPrices(catalogFetch({ offers: [] })), null)
+})
+
+test('seguir a QvaPay: mismo precio, nunca por debajo del mínimo, lo que ella no tiene queda a mano, una vez por hora', async () => {
+	const { db, d, now } = await setup()
+	await savePackage(db as never, { saldo: 3000, price_usd: 12.99 }, now)
+	d.fetcher = catalogFetch(CATALOG)
+	const r = await followPrices(d, now)
+	assert.equal(r?.changed, 2)
+	const by = async () => Object.fromEntries((await listPackages(db as never, true)).map((p) => [p.saldo, [p.price_usd, p.ref_usd]]))
+	assert.deepEqual(await by(), { 1000: [5.1, 5.1], 3000: [12.99, null], 5000: [25, 25] })
+	// Antes de la hora no vuelve a leer
+	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 9 }] })
+	assert.equal(await followPrices(d, now + 60_000), null)
+	// QvaPay baja tanto que perdería: se queda en lo que paga la tienda más el margen
+	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 2 }] })
+	await followPrices(d, now + 3_700_000)
+	const floor = Math.round((payOf(1000, DEFAULTS) + DEFAULTS.minMargin) * 100) / 100
+	assert.deepEqual((await by())[1000], [floor, 2])
+	// Apagado: no toca nada
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), follow: false }, now)
+	assert.equal(await followPrices(d, now + 9_000_000, true), null)
 })
