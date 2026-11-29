@@ -19,6 +19,18 @@ test('offerTerms: monto, precio y total con los límites de QvaPay', () => {
 	assert.ok('error' in offerTerms({ amount: 10, price: 0 }, false))
 })
 
+test('offerTerms: el total en la moneda que escribió se manda exacto (5,000 de saldo a 266.67 son 18.75 QUSD)', () => {
+	const t = offerTerms({ amount: 18.75, price: 266.67, receive: 5000 }, false)
+	assert.ok(!('error' in t))
+	assert.equal(t.receive, 5000)
+	assert.equal(t.amount, 18.75)
+	assert.ok(Math.abs(t.price - 5000 / 18.75) < 1e-9)
+	// Un total que no cuadra con monto y precio no se usa: vale lo de siempre
+	const off = offerTerms({ amount: 18.75, price: 266.67, receive: 6000 }, false)
+	assert.ok(!('error' in off))
+	assert.equal(off.receive, 5000.06)
+})
+
 test('offerTerms: rango por orden y requisitos válidos', () => {
 	const ok = offerTerms({ amount: 100, price: 1000, orderMin: 10, orderMax: 50, requirements: { min_completed: 25, min_rating: 0 } }, true)
 	assert.ok(!('error' in ok))

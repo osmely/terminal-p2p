@@ -1365,6 +1365,10 @@ const reqText = (r) =>
 				.join(' · ')
 		: ''
 const num2 = (v) => Math.round(Number(v) * 100) / 100
+// Un total en la moneda cuadra con monto y precio si solo lo separa el redondeo de los QUSD a céntimos (el servidor
+// mira lo mismo: offerTerms)
+const recvFits = (a, p, t) => a > 0 && p > 0 && t > 0 && Math.abs(t - a * p) <= p * 0.005 + 0.01
+const totalOf = (f) => (f.receive && recvFits(f.amount, f.price, f.receive) ? f.receive : f.amount * f.price)
 
 // Métodos de pago guardados en tu cuenta de QvaPay (tarjetas, cuentas): se piden una vez y sirven a «Publicar» y «Vender»
 let paymentMethods = null
@@ -1514,6 +1518,7 @@ async function showCreateOffer(preset = null) {
 					<label class="field"><span class="field-row">${tl('broker.amountUsd')}<button type="button" class="link small" id="ofBal" hidden></button></span><input class="input" id="ofAmount" inputmode="decimal" data-num data-dec="2" autocomplete="off" placeholder="100" /></label>
 					<label class="field"><span>${tl('broker.pricePerUsd')} (<span id="ofUnit"></span>)</span><input class="input" id="ofPrice" inputmode="decimal" data-num autocomplete="off" /></label>
 				</div>
+				<label class="field"><span id="ofRecvLbl"></span><input class="input" id="ofRecv" inputmode="decimal" data-num data-dec="2" autocomplete="off" /></label>
 				<div class="ref-chips" id="ofRefs"></div>
 				<p class="hint" id="ofTotal"></p>
 				<div class="smart" id="ofSmart" hidden></div>
@@ -1568,6 +1573,7 @@ async function showCreateOffer(preset = null) {
 			coin,
 			amount: num2($('ofAmount').value),
 			price: Number($('ofPrice').value),
+			receive: num2($('ofRecv').value) || undefined,
 			kind: flex ? 'flexible' : 'fixed',
 			orderMin: flex ? num2($('ofMin').value) : undefined,
 			orderMax: flex ? num2($('ofMax').value) : undefined,
@@ -1610,11 +1616,29 @@ async function showCreateOffer(preset = null) {
 	const onBalance = () => ($('ofAmount') ? update() : document.removeEventListener('tp:balance', onBalance))
 	document.addEventListener('tp:balance', onBalance)
 	refreshBalance(true)
+	// El total en la moneda: lo calcula de monto y precio, salvo cuando lo escribiste tú (entonces los QUSD salen de él;
+	// si al recortar al saldo ya no cuadra, vuelve a mandar el monto)
+	let anchor = 'amount'
+	const syncRecv = () => {
+		const a = num2($('ofAmount').value)
+		const p = Number($('ofPrice').value)
+		const t = num2($('ofRecv').value)
+		if (anchor === 'total' && t > 0 && p > 0) {
+			const a2 = num2(t / p)
+			if (a2 !== a && !(type === 'sell' && a2 > balance())) $('ofAmount').value = String(a2)
+			if (recvFits(num2($('ofAmount').value), p, t)) return
+			anchor = 'amount'
+		}
+		const v = a > 0 && p > 0 ? String(num2(a * p)) : ''
+		if ($('ofRecv').value !== v && document.activeElement !== $('ofRecv')) $('ofRecv').value = v
+	}
 	// Tus ofertas publicadas se releen cada 15 s: si publicas o cancelas una por rango con esto abierto, el aviso se pone al día
 	const onOffers = () => ($('ofForm') ? update() : document.removeEventListener('tp:offers', onOffers))
 	document.addEventListener('tp:offers', onOffers)
 	const update = () => {
 		if (type === 'sell' && num2($('ofAmount').value) > balance()) $('ofAmount').value = String(balance())
+		syncRecv()
+		$('ofRecvLbl').textContent = `${tl(type === 'sell' ? 'broker.kvReceive' : 'broker.kvPay')} (${unitOf($('ofCoin').value)})`
 		$('ofBal').hidden = type !== 'sell'
 		$('ofBal').innerHTML = tl('broker.balanceLink', { bal: fmtM(balance()) })
 		$('ofAmount').max = String(type === 'sell' ? Math.min(10_000, balance()) : 10_000)
@@ -1629,7 +1653,7 @@ async function showCreateOffer(preset = null) {
 		$('ofDetailsTitle').textContent = type === 'sell' ? tl('broker.detailsSell') : tl('broker.detailsBuy')
 		const { refs, mid } = marketRefs(f.coin)
 		$('ofRefs').innerHTML = refs.map(([label, p]) => `<button type="button" class="chip-btn" data-ref="${p}">${label} <b class="mono">${fmtP(p)}</b></button>`).join('')
-		const total = f.amount > 0 && f.price > 0 ? f.amount * f.price : 0
+		const total = f.amount > 0 && f.price > 0 ? totalOf(f) : 0
 		const rank = bookRank(f.coin, type, f.price)
 		$('ofTotal').innerHTML = total
 			? `${tl(type === 'sell' ? 'broker.youWillGet' : 'broker.youWillPay', { amount: `${fmtM(total)} ${unit}` })}${type === 'buy' ? netNote(f.amount) : ''}${rank ? ` · ${tl(type === 'sell' ? 'broker.rankAsk' : 'broker.rankBid', { rank })}` : ''}`
@@ -1698,9 +1722,22 @@ async function showCreateOffer(preset = null) {
 		renderDetails()
 		update()
 	}
+	// Monto, precio y total (como en QvaPay): el último que escribiste entre monto y total manda. Al cambiar el
+	// precio, si mandaba el total se recalculan los QUSD; si no, el total
+	$('ofAmount').addEventListener('input', () => (anchor = 'amount'))
+	$('ofRecv').addEventListener('input', () => {
+		anchor = 'total'
+		const t = num2($('ofRecv').value)
+		const p = Number($('ofPrice').value)
+		if (t > 0 && p > 0) $('ofAmount').value = String(num2(t / p))
+		update()
+	})
+	// Al salir del total: si no cabía en tu saldo, queda el total de lo que sí puedes vender
+	$('ofRecv').addEventListener('blur', update)
 	for (const id of ['ofAmount', 'ofPrice', 'ofMin', 'ofMax', 'ofFlex', 'ofPrivate']) $(id).addEventListener('input', update)
 	$('ofBal').onclick = () => {
 		$('ofAmount').value = String(balance())
+		anchor = 'amount'
 		update()
 	}
 	$('ofSmart').addEventListener('click', (e) => e.target.closest('#smartPro') && typeof showPro === 'function' && showPro())
@@ -1742,7 +1779,7 @@ async function showCreateOffer(preset = null) {
 		if (kp?.error) return toast(kp.error, true)
 		f.keep = kp
 		if (smartActive) return smart.review(f)
-		const total = f.amount * f.price
+		const total = totalOf(f)
 		const req = reqText(f.requirements)
 		// Una tarjeta rara (o mal al comprar, donde es opcional) no bloquea, pero se repite al confirmar
 		const cardWarn = window.TPNum?.cardWarn(document.querySelectorAll('[data-detail]')) ?? ''
@@ -1848,6 +1885,7 @@ function renderManage(o) {
 					<label class="field">${flex ? tl('broker.edAvailable') : tl('broker.amount')} (QUSD)<input class="input" id="edAmount" inputmode="decimal" data-num data-dec="2" autocomplete="off" value="${amount}" /></label>
 					<label class="field">${tl('broker.pricePerUsd')} (${unit})<input class="input" id="edPrice" inputmode="decimal" data-num autocomplete="off" value="${Math.round(o.price * 10000) / 10000}" /></label>
 				</div>
+				<label class="field">${tl(o.type === 'sell' ? 'broker.kvReceive' : 'broker.kvPay')} (${unit})<input class="input" id="edRecv" inputmode="decimal" data-num data-dec="2" autocomplete="off" /></label>
 				<p class="hint" id="edTotal"></p><div id="edWarn"></div>
 				${flex ? '' : `<label class="check"><input type="checkbox" id="edFlex" /> ${tl('broker.edFlex')}</label>`}
 				<div class="grid2" id="edFlexBox" ${flex ? '' : 'hidden'}>
@@ -1917,14 +1955,22 @@ function renderManage(o) {
 	})
 	const refresh = () => showManageOffer(o.offer)
 	if (editable) {
+		// Monto, precio y total como al crearla: el último que escribiste entre monto y total manda
+		let anchor = 'amount'
 		const upd = () => {
-			const a = num2($('edAmount').value)
 			const p = Number($('edPrice').value)
-			$('edTotal').innerHTML = a > 0 && p > 0 ? `${tl(o.type === 'sell' ? 'broker.youWillGet' : 'broker.youWillPay', { amount: `${fmtM(a * p)} ${unit}` })}${o.type === 'buy' ? netNote(a) : ''}` : ''
-			const w = priceWarning(o.type, p, marketRefs(o.coin).mid)
+			const t = num2($('edRecv').value)
+			if (anchor === 'total' && t > 0 && p > 0) $('edAmount').value = String(num2(t / p))
+			const a = num2($('edAmount').value)
+			if (anchor === 'amount' && document.activeElement !== $('edRecv')) $('edRecv').value = a > 0 && p > 0 ? String(num2(a * p)) : ''
+			const total = totalOf({ amount: a, price: p, receive: num2($('edRecv').value) })
+			$('edTotal').innerHTML = a > 0 && p > 0 && o.type === 'buy' ? netNote(a).replace(/^ · /, '') : ''
+			const w = priceWarning(o.type, total / (a || 1), marketRefs(o.coin).mid)
 			$('edWarn').innerHTML = w ? `<p class="notice warn">${w}</p>` : ''
 		}
-		for (const id of ['edAmount', 'edPrice']) $(id).addEventListener('input', upd)
+		$('edAmount').addEventListener('input', () => (anchor = 'amount'))
+		$('edRecv').addEventListener('input', () => (anchor = 'total'))
+		for (const id of ['edAmount', 'edPrice', 'edRecv']) $(id).addEventListener('input', upd)
 		upd()
 		// Convertirla en por rango cuenta para el límite de una por rango por mercado y lado
 		const otherFlex = () => flexOfferOf(o.coin, o.type, o.offer)
@@ -1956,6 +2002,7 @@ function renderManage(o) {
 				offer: o.offer,
 				amount: num2($('edAmount').value),
 				price: Number($('edPrice').value),
+				receive: num2($('edRecv').value) || undefined,
 				orderMin: flex || toFlexible ? num2($('edMin').value) : undefined,
 				orderMax: flex || toFlexible ? num2($('edMax').value) : undefined,
 				toFlexible,

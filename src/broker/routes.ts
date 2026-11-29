@@ -1174,10 +1174,17 @@ export function takeProblem(o: P2POffer | null, amount: number, side: 'buy' | 's
 // (QvaPay toma el menor de los dos al aplicar), así que no se compara con el monto
 export function offerTerms(b: Record<string, unknown>, flexible: boolean, editing = false) {
 	const amount = round2(Number(b.amount))
-	const price = Number(b.price)
+	let price = Number(b.price)
 	if (!(amount >= 0.1 && amount <= 10_000)) return { error: tl('routes.amountLimits') }
 	if (!(price > 0)) return { error: tl('routes.needPrice') }
-	const receive = round2(amount * price)
+	let receive = round2(amount * price)
+	// El total en la moneda que escribió (como en QvaPay): se manda tal cual si cuadra con monto y precio salvo el
+	// redondeo de los QUSD a céntimos, y el precio queda el que sale de los dos
+	const exact = round2(Number(b.receive))
+	if (exact > 0 && Math.abs(exact - amount * price) <= price * 0.005 + 0.01) {
+		receive = exact
+		price = receive / amount
+	}
 	if (!(receive >= 0.1 && receive <= 100_000_000)) return { error: tl('routes.receiveLimits') }
 	let orderMin: number | undefined
 	let orderMax: number | undefined
