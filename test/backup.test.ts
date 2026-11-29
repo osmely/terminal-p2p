@@ -80,7 +80,7 @@ test('la copia cifrada va al grupo de avisos como archivo; sin clave, no se mand
 	assert.equal(r?.day, '2026-10-29')
 	assert.match(sent[0].url, /\/botbot\/sendDocument$/)
 	assert.equal(sent[0].body.get('chat_id'), '-1')
-	assert.match(String(sent[0].body.get('caption')), /Copia de Pro del 2026-10-29, cifrada: 1 cuentas, 1 compras, 1 devoluciones/)
+	assert.match(String(sent[0].body.get('caption')), /Copia de Pro y la tienda del 2026-10-29, cifrada: 1 cuentas, 1 compras, 1 devoluciones, 0 pedidos de la tienda/)
 	const file = sent[0].body.get('document') as File
 	assert.equal(file.name, 'terminalp2p-pro-2026-10-29.copia')
 	const back = JSON.parse(await open(await file.text(), 'clave'))
@@ -116,4 +116,49 @@ test('los domingos (hora de Cuba) la copia que va a Telegram es la completa', as
 	await backupPro(env as never, Date.parse('2026-10-29T09:00:00Z'), fetcher) // jueves
 	await backupPro(env as never, Date.parse('2026-11-01T09:00:00Z'), fetcher) // domingo
 	assert.deepEqual(names, ['terminalp2p-pro-2026-10-29.copia', 'terminalp2p-completa-2026-11-01.copia'])
+})
+
+test('la copia del día se reintenta hasta que esté y avisa a las 8:00 de Cuba si sigue sin estar', async () => {
+	const { ensureBackup } = await import('../worker/pro.ts')
+	const { db, d1 } = memD1()
+	fill(db)
+	const kv = new Map<string, string>()
+	const sent: string[] = []
+	let telegramUp = false
+	const fetcher = (async (u: string, init?: RequestInit) => {
+		if (u.endsWith('/sendDocument')) {
+			if (!telegramUp) return Response.json({ ok: false, description: 'caído' })
+			sent.push(((init?.body as FormData).get('document') as File).name)
+			return Response.json({ ok: true })
+		}
+		sent.push(`aviso: ${JSON.parse(String(init?.body)).text}`)
+		return Response.json({ ok: true })
+	}) as typeof fetch
+	const env = { DB: d1, TELEGRAM_BOT_TOKEN: 'bot', ALERT_CHAT: '-1', BACKUP_KEY: 'k', PRO: { get: async (k: string) => kv.get(k) ?? null, put: async (k: string, v: string) => void kv.set(k, v) } }
+	const at = (hm: string) => Date.parse(`2026-10-29T${hm}:00Z`)
+	// Antes de las 5:00 de Cuba no hace nada
+	assert.equal(await ensureBackup(env as never, at('08:50'), fetcher), null)
+	assert.equal(kv.size, 0)
+	// A las 5:00 se guarda en el KV, pero Telegram falla: queda pendiente
+	await ensureBackup(env as never, at('09:00'), fetcher)
+	assert.ok(kv.get('backup/pro/2026-10-29'))
+	assert.equal(kv.get('backup/sent/2026-10-29'), undefined)
+	// A las 8:00 sigue sin llegar a Telegram: aviso
+	await ensureBackup(env as never, at('12:00'), fetcher)
+	assert.equal(sent.length, 1)
+	assert.match(sent[0], /^aviso: .*copia de hoy \(2026-10-29\) todavía no/)
+	// Telegram vuelve: se manda una vez y ya no se repite
+	telegramUp = true
+	await ensureBackup(env as never, at('12:10'), fetcher)
+	await ensureBackup(env as never, at('12:20'), fetcher)
+	assert.deepEqual(sent.slice(1), ['terminalp2p-pro-2026-10-29.copia'])
+	assert.equal(kv.get('backup/sent/2026-10-29'), '1')
+})
+
+test('la copia diaria lleva los pedidos de la tienda', async () => {
+	const { db, d1 } = memD1()
+	db.exec(`INSERT INTO shop_orders (id, view_key, package_id, saldo, price_usd, pay_qusd, phone, status, created_at, updated_at) VALUES ('sh-1', 'v', 1, 500, 2.79, 1.89, '+5351234567', 'released', ${T0}, ${T0})`)
+	const s = await snapshot(d1 as never, T0)
+	assert.equal(s.tables.shop_orders[0].phone, '+5351234567')
+	assert.ok(s.tables.shop_packages.length > 0)
 })

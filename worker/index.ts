@@ -19,7 +19,7 @@ import { accessOf, profileAccess, relayAccess } from './blocks.ts'
 import { cleanupIncidents, relayIncident } from './incidents.ts'
 import { hex, hmac, same, sha256, verify } from './crypto.ts'
 import { adminPage, askKey, pageHead, panel } from './admin.ts'
-import { backupPro, cleanupPro, dailyDigest, proAdmin, proApi, reconcile, recordIssues, settlePending, type ProEnv } from './pro.ts'
+import { cleanupPro, ensureBackup, dailyDigest, proAdmin, proApi, reconcile, recordIssues, settlePending, type ProEnv } from './pro.ts'
 import { simAdmin, simApi, simCron, type SimEnv } from './sim.ts'
 import { expiryReminders } from './userbot.ts'
 import { dailyPost } from './community.ts'
@@ -372,7 +372,14 @@ export default {
 		} catch (err) {
 			console.error(`tienda: ${(err as Error).message}`)
 		}
-		// Una vez al día (09:00 UTC, las 5:00 en Cuba): los pagos se repasan con QvaPay y se guarda una copia de Pro
+		// La copia del día: desde las 5:00 de Cuba, cada 10 minutos hasta que esté (y avisa a las 8:00 si sigue sin estar)
+		if (tenth)
+			try {
+				await ensureBackup(env as unknown as ProEnv, at)
+			} catch (err) {
+				console.error(`pro, copia: ${(err as Error).message}`)
+			}
+		// Una vez al día (09:00 UTC, las 5:00 en Cuba): los pagos se repasan con QvaPay y las limpiezas
 		if (at % 86_400_000 === 9 * 3600_000) await dailyPro(env as unknown as ProEnv, at)
 		// A las 14:00 UTC (las 10:00 en Cuba, no de madrugada): el aviso por Telegram a quien se le acaban los días
 		if (at % 86_400_000 === 14 * 3600_000 && env.PRO_KEY)
@@ -456,12 +463,7 @@ async function dailyPro(env: ProEnv, at: number) {
 		} catch (err) {
 			console.error(`pro, repaso con QvaPay: ${(err as Error).message}`)
 		}
-	try {
-		await backupPro(env, at)
-	} catch (err) {
-		console.error(`pro, copia: ${(err as Error).message}`)
-	}
-	// Cada limpieza aparte: si falla la copia o una de ellas, las demás siguen
+	// Cada limpieza aparte: si falla una, las demás siguen
 	const cleanups: [string, () => Promise<unknown>][] = [
 		['pro', () => cleanupPro(env.DB, at)],
 		['actividad', () => cleanupLog(env.DB, at)],

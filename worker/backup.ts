@@ -1,6 +1,6 @@
 // Copias. Tres capas, por si pasa algo raro:
 //   · Time Travel de D1 (Cloudflare): cualquier momento de los últimos 30 días, de toda la base
-//   · la copia diaria en el KV (backup/pro/AAAA-MM-DD, 120 días): todas las tablas de Pro, en claro
+//   · la copia diaria en el KV (backup/pro/AAAA-MM-DD, 120 días): todas las tablas de Pro y de la tienda, en claro
 //   · la misma copia, cifrada, al grupo privado de avisos por Telegram: fuera de Cloudflare, por si se pierde la cuenta.
 //     Los domingos va la copia completa: toda la base (también el histórico de tasas, el volumen, las métricas y el
 //     simulador)
@@ -32,6 +32,13 @@ export const BACKUP_TABLES = [
 	'user_block_prints',
 	// Los diagnósticos que mandan los usuarios (el traceo, user_log, va en la completa de los domingos)
 	'user_diag',
+	// La tienda: los pedidos llevan dinero, así que van cada día y no solo en la completa de los domingos
+	'shop_config',
+	'shop_packages',
+	'shop_suppliers',
+	'shop_supply',
+	'shop_orders',
+	'shop_events',
 ] as const
 
 // Copias de antes (v1), con otros nombres
@@ -146,7 +153,7 @@ export async function sendBackup(env: BackupEnv, now: number, fetcher: typeof fe
 	form.append('chat_id', env.ALERT_CHAT!)
 	form.append(
 		'caption',
-		`${env.STAGING === '1' ? '🧪 STAGING · ' : ''}🗄 ${full ? `Copia completa del ${day}, cifrada: ${Object.keys(s.tables).length} tablas, ${rows.toLocaleString('en-US')} filas (Pro, tasas, volumen, métricas y simulador)` : `Copia de Pro del ${day}, cifrada: ${n('pro_licenses')} cuentas, ${n('pro_checkouts')} compras, ${n('pro_refunds')} devoluciones`}. Guárdala; se restaura con scripts/restaurar-copia.ts y tu BACKUP_KEY.`,
+		`${env.STAGING === '1' ? '🧪 STAGING · ' : ''}🗄 ${full ? `Copia completa del ${day}, cifrada: ${Object.keys(s.tables).length} tablas, ${rows.toLocaleString('en-US')} filas (Pro, tasas, volumen, métricas y simulador)` : `Copia de Pro y la tienda del ${day}, cifrada: ${n('pro_licenses')} cuentas, ${n('pro_checkouts')} compras, ${n('pro_refunds')} devoluciones, ${n('shop_orders')} pedidos de la tienda`}. Guárdala; se restaura con scripts/restaurar-copia.ts y tu BACKUP_KEY.`,
 	)
 	form.append('document', new Blob([sealed], { type: 'application/json' }), `terminalp2p-${full ? 'completa' : 'pro'}-${env.STAGING === '1' ? 'staging-' : ''}${day}.copia`)
 	const res = await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: 'POST', body: form })

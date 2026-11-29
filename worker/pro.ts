@@ -741,17 +741,47 @@ export async function invoiceFacts(env: ProEnv, input: string, fetcher: typeof f
 
 // Todas las tablas de Pro (sin los códigos de respaldo por recoger, que se ven una sola vez)
 // La copia de cada día: en el KV (en claro, 120 días) y, cifrada, a tu grupo de avisos por Telegram (backup.ts). Los
-// domingos (hora de Cuba) la de Telegram es la completa, de toda la base
+// domingos (hora de Cuba) la de Telegram es la completa, de toda la base. Si Telegram la acepta queda marcado
+// (backup/sent/AAAA-MM-DD) para no volver a mandarla al reintentar
 export async function backupPro(env: ProEnv, now: number, fetcher: typeof fetch = fetch) {
 	if (!env.PRO?.put) return null
-	const key = `backup/pro/${new Date(now).toISOString().slice(0, 10)}`
+	const day = new Date(now).toISOString().slice(0, 10)
+	const key = `backup/pro/${day}`
 	await env.PRO.put(key, JSON.stringify(await snapshot(env.DB, now)), { expirationTtl: BACKUP_TTL_S })
-	try {
-		await sendBackup(env, now, fetcher, inCuba(now).toLocaleString('en-US', { timeZone: 'UTC', weekday: 'short' }) === 'Sun')
-	} catch (err) {
-		console.error(`pro, copia a Telegram: ${(err as Error).message}`)
-	}
+	if (!(await env.PRO.get(`backup/sent/${day}`)))
+		try {
+			if (await sendBackup(env, now, fetcher, inCuba(now).toLocaleString('en-US', { timeZone: 'UTC', weekday: 'short' }) === 'Sun'))
+				await env.PRO.put(`backup/sent/${day}`, '1', { expirationTtl: 7 * 86_400 })
+		} catch (err) {
+			console.error(`pro, copia a Telegram: ${(err as Error).message}`)
+		}
 	return key
+}
+
+// Desde las 5:00 de Cuba (09:00 UTC) hasta el final del día UTC, cada vez que se llama (cada 10 minutos): si aún no
+// está la copia de hoy (o no llegó a Telegram), se hace. Así un minuto que falle no deja el día sin copia. A las 8:00
+// de Cuba (12:00 UTC), si sigue sin estar, aviso al grupo
+export async function ensureBackup(env: ProEnv, now: number, fetcher: typeof fetch = fetch) {
+	if (!env.PRO?.put) return null
+	const inDay = now % 86_400_000
+	if (inDay < 9 * 3600_000) return null
+	const day = new Date(now).toISOString().slice(0, 10)
+	const want = !!(env.BACKUP_KEY && alertsReady(env))
+	const has = !!(await env.PRO.get(`backup/pro/${day}`))
+	const sent = !want || !!(await env.PRO.get(`backup/sent/${day}`))
+	if (has && sent) return null
+	let err: string | null = null
+	try {
+		await backupPro(env, now, fetcher)
+	} catch (e) {
+		err = (e as Error).message
+		console.error(`pro, copia: ${err}`)
+	}
+	if (Math.floor(inDay / 60_000) === 12 * 60) {
+		const ok = !!(await env.PRO.get(`backup/pro/${day}`)) && (!want || !!(await env.PRO.get(`backup/sent/${day}`)))
+		if (!ok) await notify(env, `⚠️ La copia de hoy (${day}) todavía no se ha podido hacer${err ? `: ${tgEsc(err)}` : ''}. Se sigue intentando cada 10 minutos.`, '/admin/pro', fetcher).catch(() => false)
+	}
+	return day
 }
 
 // ── Compartido con el simulador ──────────────────────────────────────
