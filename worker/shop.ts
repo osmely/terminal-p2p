@@ -33,7 +33,7 @@ export interface ShopConfig {
 	// pasan de ahí esperan en cola, por orden, a que se cierre una (las relámpago se toman en segundos)
 	maxOffers: number
 }
-export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 3 }
+export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 280, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2 }
 const ALLOWED = { minOps: [0, 5, 10, 25, 50, 100], minRating: [0, 4, 4.5], minDays: [0, 7, 30, 90, 180, 365] }
 
 export interface ShopEnv extends AlertEnv {
