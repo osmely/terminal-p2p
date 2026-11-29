@@ -814,7 +814,7 @@ function renderDetail(t) {
 			<p>${tl('broker.payTransfer', { amount: `${fmtM(t.coinAmount)} ${unit}` })}</p>${clock ? `<p class="hint">${tl('broker.payDeadlineIn')} ${clock}</p>` : ''}
 			${t.isOwner ? `<p class="notice">${tl('broker.payDetailsByChat', { user: esc(t.counterparty) })}</p>` : ''}
 			${t.parts ? '' : '<div id="proofs" class="proofs"></div>'}
-			<label class="field"><span id="txRefLbl">${tl('broker.stepRef')}</span><input class="input" id="txRef" placeholder="${tl('broker.txRefPh')}" /></label>
+			<label class="field"><span id="txRefLbl">${tl('broker.stepRef')}</span><input class="input" id="txRef" placeholder="${tl('broker.txRefPh')}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
 			<div class="row-btns"><button class="btn danger" data-act="cancel">${tl('common.cancel')}</button><button class="btn primary" data-act="paid" disabled title="${tl('broker.txRefFirst')}">${tl('broker.iPaid')}</button></div></div>`
 	else if (status === 'processing')
 		action = `<p>${tl('broker.waitingPay', { user: esc(t.counterparty), amount: `${fmtM(t.coinAmount)} ${unit}` })}</p>${clock ? `<p class="hint">${tl('broker.payDeadlineIn')} ${clock}</p>` : ''}
@@ -873,7 +873,7 @@ function renderDetail(t) {
 		${action}
 		${t.parts || (status === 'processing' && payer) ? '' : '<div id="proofs" class="proofs"></div>'}
 		${t.parts ? '' : `<div><p class="hint">${tl('broker.chat')}</p><div class="chatbox" id="chatbox">${chatHtml(t.chat)}</div>
-		<form class="chatform" id="chatform"><label class="btn icon-only chat-attach" title="${tl('broker.attachTitle')}" aria-label="${tl('broker.attachAria')}"><input type="file" id="chatFile" accept="image/*" hidden /><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.5 3.5 0 015 5l-8.6 8.6a2 2 0 01-2.8-2.8l7.9-7.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></label><input class="input" id="chatInput" maxlength="599" placeholder="${tl('broker.chatPh')}" /><button class="btn">${tl('broker.send')}</button></form></div>`}
+		<form class="chatform" id="chatform"><label class="btn icon-only chat-attach" title="${tl('broker.attachTitle')}" aria-label="${tl('broker.attachAria')}"><input type="file" id="chatFile" accept="image/*" hidden /><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.5 3.5 0 015 5l-8.6 8.6a2 2 0 01-2.8-2.8l7.9-7.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></label><input class="input" id="chatInput" maxlength="599" placeholder="${tl('broker.chatPh')}" autocomplete="off" /><button class="btn">${tl('broker.send')}</button></form></div>`}
 		<p class="hint"><a class="link" href="https://www.qvapay.com/p2p/${t.offer}" target="_blank" rel="noopener">${tl('broker.openInQvaPay')}</a></p>
 	</div>`
 	tickClocks()
