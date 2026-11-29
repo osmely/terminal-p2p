@@ -324,8 +324,11 @@ test('si QvaPay la completa al momento (la vuelta no vio «pagado»), queda libe
 	await tick(d, now)
 	const offer = (await orderOf(db as never, id))!.offer!
 	f.take(offer, 'plaga')
+	;(f.offers.get(offer)!.Peer as { vip?: boolean }).vip = true
 	await tick(d, now + 60_000)
 	assert.equal((await orderOf(db as never, id))!.status, 'taken')
+	const ev = (await db.prepare("SELECT text FROM shop_events WHERE order_id = ? AND kind = 'taken'").bind(id).first()) as { text: string }
+	assert.match(ev.text, /VIP: QvaPay la libera sola/)
 	f.offers.get(offer)!.status = 'completed'
 	await tick(d, now + 120_000)
 	const o = (await orderOf(db as never, id))!

@@ -464,7 +464,9 @@ export async function confirm(d: ShopDeps, id: string, key: string, got: boolean
 // El estado de la operación en QvaPay (una fija: la oferta; con orden, la orden) y quién la tomó
 const stateOf = (o: P2POffer, ord: string | null) => {
 	const mine = (ord && o.Orders?.find((x) => x.uuid === ord)) || null
-	return { status: mine ? mine.status : o.status, peer: (mine?.Taker ?? o.Peer)?.username ?? null, pause: o.pause ?? null }
+	const who = mine?.Taker ?? o.Peer
+	// Una cuenta VIP: al marcar pagado, QvaPay libera sola (el modo manual de la tienda no la frena)
+	return { status: mine ? mine.status : o.status, peer: who?.username ?? null, vip: who?.vip === true, pause: o.pause ?? null }
 }
 
 export async function tick(d: ShopDeps, now: number) {
@@ -498,11 +500,11 @@ export async function tick(d: ShopDeps, now: number) {
 					// Se completó sin pasar por «marcó pagado» a la vista de la tienda (la vuelta no llegó a verlo: QvaPay la
 					// cerró al momento, o alguien la liberó desde la cuenta de la tienda)
 					await db.prepare("UPDATE shop_orders SET status = 'released', supplier = COALESCE(?, supplier), supplier_paid_at = COALESCE(supplier_paid_at, ?), released_at = ?, updated_at = ? WHERE id = ?").bind(st.peer, now, now, now, o.id).run()
-					await event(db, o.id, 'released', `Completada en QvaPay sin liberarla desde el panel (@${st.peer ?? o.supplier ?? '—'} la marcó pagada)`, now)
+					await event(db, o.id, 'released', `Completada en QvaPay sin liberarla desde el panel (@${st.peer ?? o.supplier ?? '—'} la marcó pagada${st.vip ? '; es VIP: QvaPay libera sola' : ''})`, now)
 					await alert(d, o, `el pedido de ${fmtSaldo(o.saldo)} de saldo al ${o.phone} se completó en QvaPay sin liberarlo desde el panel.`)
 				} else if (st.status === 'processing' && o.status === 'published') {
 					await db.prepare("UPDATE shop_orders SET status = 'taken', supplier = ?, assigned_at = ?, updated_at = ? WHERE id = ?").bind(st.peer, now, now, o.id).run()
-					await event(db, o.id, 'taken', `La tomó @${st.peer ?? '—'}`, now)
+					await event(db, o.id, 'taken', `La tomó @${st.peer ?? '—'}${st.vip ? ' (VIP: QvaPay la libera sola cuando marque pagado)' : ''}`, now)
 				} else if (st.status === 'open' && o.status === 'taken') {
 					// Quien la tomó se fue (QvaPay la devolvió al libro): vuelve a estar publicada
 					await db.prepare("UPDATE shop_orders SET status = 'published', tried = ?, supplier = NULL, assigned_at = ?, updated_at = ? WHERE id = ?").bind([...o.tried.split(',').filter(Boolean), o.supplier ?? ''].filter(Boolean).join(','), now, now, o.id).run()
