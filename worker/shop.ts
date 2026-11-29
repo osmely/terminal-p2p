@@ -12,6 +12,13 @@ import type { D1 } from './rates.ts'
 import { cleanPhone } from './sms.ts'
 import type { CreateOfferBody, P2POffer, Requirements } from '../src/qvapay/types.ts'
 
+// El móvil que recibe la recarga, como +53XXXXXXXX: acepta espacios, guiones, +53, 53 o 0053 delante
+export function shopPhone(v: unknown): string | null {
+	const d = String(v ?? '').replace(/[\s\-().]/g, '').replace(/^(?:\+|00)?53(?=\d{8}$)/, '')
+	const p = cleanPhone(d)
+	return p && /^\+535\d{7}$/.test(p) ? p : null
+}
+
 export const COIN = 'ETECSA'
 const QVAPAY = 'https://api.qvapay.com'
 
@@ -336,8 +343,9 @@ export async function createOrder(d: ShopDeps, packageId: unknown, phoneRaw: unk
 	const db = d.env.DB
 	const cfg = await loadConfig(db)
 	if (!cfg.on) throw new ShopError(503, 'La tienda está cerrada ahora mismo')
-	const phone = cleanPhone(phoneRaw)
-	if (!phone) throw new ShopError(400, 'Pon un móvil cubano: +53 y 8 dígitos (por ejemplo +53 5123 4567)')
+	// Solo móviles de Cubacel: +53 y 8 cifras que empiezan por 5 (como pide la tienda de QvaPay)
+	const phone = shopPhone(phoneRaw)
+	if (!phone) throw new ShopError(400, 'Pon un móvil cubano de 8 cifras que empiece por 5 (por ejemplo 5123 4567)')
 	const p = (await availability(d, now, true)).find((x) => x.id === Number(packageId))
 	if (!p) throw new ShopError(400, 'Ese paquete no existe')
 	if (!p.available) throw new ShopError(409, 'Ese paquete se agotó justo ahora. Prueba con otro o en un rato')

@@ -63,29 +63,41 @@ header{display:flex;align-items:center;justify-content:space-between;margin:0 0 
 .brand{display:inline-flex;align-items:center;gap:9px;font-weight:700;letter-spacing:-.01em;color:var(--text);text-decoration:none}
 .brand i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:grid;place-items:center}
 .tag{font:500 12px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:4px 10px}
-h1{font-size:30px;line-height:1.15;letter-spacing:-.03em;margin:0 0 8px;text-wrap:balance}
-.sub{color:var(--text-2);margin:0 0 26px}
-.lbl{display:block;font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
-.pk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 26px}
+.hero{display:flex;align-items:center;gap:14px;margin:0 0 24px}
+.hero i{flex:none;width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 12px 30px var(--accent-bg)}
+h1{font-size:23px;line-height:1.2;letter-spacing:-.03em;margin:0;text-wrap:balance}
+.sub{color:var(--text-2);margin:4px 0 0;font-size:15px}
+.lbl{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;color:var(--text);margin:0 0 12px}
+.lbl i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--accent-bg);color:var(--accent);font-size:12px;font-style:normal;font-weight:700}
+.pk{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 28px}
 .pk input{position:absolute;opacity:0;pointer-events:none}
-.pk label{position:relative;display:flex;flex-direction:column;gap:2px;border:1.5px solid var(--line);border-radius:16px;background:var(--surface);padding:16px 14px 14px;cursor:pointer;transition:border-color .15s,background .15s}
+.pk label{position:relative;display:flex;flex-direction:column;gap:2px;border:1.5px solid var(--line);border-radius:18px;background:var(--surface);padding:16px 14px 14px;cursor:pointer;transition:border-color .15s,background .15s,transform .1s}
+.pk label:active{transform:scale(.98)}
 .pk label:hover{border-color:var(--line-strong)}
 .pk input:checked+label{border-color:var(--accent);background:linear-gradient(var(--accent-bg),var(--accent-bg)),var(--surface)}
-.pk input:checked+label::after{content:'';position:absolute;top:12px;right:12px;width:18px;height:18px;border-radius:50%;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat}
+.pk input:checked+label::after{content:'';position:absolute;top:12px;right:12px;width:20px;height:20px;border-radius:50%;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat}
 .pk input:focus-visible+label{outline:2px solid var(--accent);outline-offset:2px}
-.pk b{font:600 26px/1.1 var(--mono);letter-spacing:-.03em}
+.pk b{font-size:28px;line-height:1.1;font-weight:700;letter-spacing:-.03em}
 .pk small{color:var(--muted);font-size:13px}
-.pk em{font:600 15px var(--mono);font-style:normal;color:var(--text);margin-top:10px}
-.pk .off{opacity:.4;cursor:not-allowed}.pk .off em{color:var(--muted);font-family:var(--sans);font-weight:500;font-size:14px}
-.tel{display:flex;align-items:center;height:56px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface);padding:0 16px;margin:0 0 8px;transition:border-color .15s}
+.pk em{align-self:flex-start;font-style:normal;font-weight:600;font-size:15px;color:var(--text);margin-top:12px;background:var(--surface-2);border:1px solid var(--line);border-radius:99px;padding:3px 10px}
+.pk input:checked+label em{background:var(--accent);border-color:var(--accent);color:#fff}
+.pk .off{opacity:.4;cursor:not-allowed}.pk .off em{color:var(--muted);font-weight:500;font-size:14px}
+.tel{display:flex;align-items:center;height:60px;border:1.5px solid var(--line);border-radius:16px;background:var(--surface);padding:0 16px;margin:0 0 8px;transition:border-color .15s}
 .tel:focus-within{border-color:var(--accent)}
-.tel span{font:500 19px var(--mono);color:var(--muted);margin-right:10px}
-.tel input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--text);font:500 19px var(--mono);letter-spacing:.04em}
-.err{color:var(--bad);font-size:14px;min-height:21px;margin:0 0 8px}
-.how{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 0;padding:0;list-style:none}
-.how li{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;font-size:13px;color:var(--text-2)}
-.how i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--surface-2);border:1px solid var(--line);font:600 13px var(--mono);font-style:normal;color:var(--accent)}
-.note{color:var(--muted);font-size:13px;text-align:center;margin:22px 0 0}
+.tel.ok{border-color:var(--ok)}.tel.bad{border-color:var(--bad)}
+.tel span{font-size:20px;font-weight:600;color:var(--muted);margin-right:10px}
+.tel input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--text);font:600 20px var(--sans);letter-spacing:.06em}
+.tel s{width:24px;height:24px;border-radius:50%;flex:none;background:var(--ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/15px no-repeat;opacity:0;transition:opacity .15s}
+.tel.ok s{opacity:1}
+.err{color:var(--bad);font-size:14px;min-height:21px;margin:0}
+.hint{color:var(--muted);font-size:13px;margin:0}
+.sheet{position:fixed;inset:0;z-index:10;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.55);padding:16px}
+.sheet[hidden]{display:none}
+.sheet>div{width:100%;max-width:488px;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:22px 20px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;animation:up .18s ease-out}
+@keyframes up{from{transform:translateY(24px);opacity:0}}
+.sheet h2{font-size:19px;margin:0}
+.sheet .big{font-size:30px;font-weight:700;letter-spacing:.04em;text-align:center;background:var(--surface-2);border:1px solid var(--line);border-radius:16px;padding:16px 10px}
+.sheet .row{display:flex;justify-content:space-between;color:var(--text-2)}.sheet .row b{color:var(--text)}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .bar>*{max-width:488px;margin:0 auto}
 button,.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:56px;border:0;border-radius:14px;background:var(--accent);color:#fff;font:600 17px var(--sans);cursor:pointer;text-decoration:none;box-shadow:0 10px 30px var(--accent-bg)}
@@ -108,6 +120,7 @@ button:disabled{opacity:.45;cursor:default}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .q{margin:0 0 12px;font-weight:600}`
 const LOGO = `<i><svg width="16" height="16" viewBox="0 0 32 32"><path d="M7 21l6-7 4.5 4L25 9" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></i>`
+const PHONE_ICON = `<i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/><path d="M13 6l-2.5 4h3L11 14"/></svg></i>`
 const usd = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 export const pageHtml = (title: string, body: string) =>
 	`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a0d12"><title>${title} · Terminal P2P</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/vendor/fonts.css"><style>${PAGE_CSS}</style></head><body><main><header><a class="brand" href="/">${LOGO}Terminal P2P</a><span class="tag">Recargas</span></header>${body}</main></body></html>`
@@ -154,35 +167,53 @@ type Pack = { id: number; saldo: number; price_usd: number; available: number }
 
 // La tienda (null = cerrada). Aparte para poder verla sin base ni QvaPay
 export function storeHtml(packs: Pack[] | null) {
-	if (!packs) return '<h1>Recargas de saldo</h1><p class="sub">La tienda está cerrada ahora mismo. Vuelve en un rato.</p>'
+	if (!packs) return `<div class="hero">${PHONE_ICON}<div><h1>Recargas de saldo</h1><p class="sub">La tienda está cerrada ahora mismo. Vuelve en un rato.</p></div></div>`
 	const first = packs.findIndex((x) => x.available)
 	const cards = packs
 		.map(
 			(p, i) =>
-				`<div><input type="radio" name="pk" id="pk${p.id}" value="${p.id}" data-usd="${usd(p.price_usd)}" ${p.available ? '' : 'disabled'} ${i === first ? 'checked' : ''}><label for="pk${p.id}" class="${p.available ? '' : 'off'}"><b>${fmt(p.saldo)}</b><small>de saldo</small><em>${p.available ? `${usd(p.price_usd)} USD` : 'Agotado'}</em></label></div>`,
+				`<div><input type="radio" name="pk" id="pk${p.id}" value="${p.id}" data-usd="${usd(p.price_usd)}" data-saldo="${fmt(p.saldo)}" ${p.available ? '' : 'disabled'} ${i === first ? 'checked' : ''}><label for="pk${p.id}" class="${p.available ? '' : 'off'}"><b>${fmt(p.saldo)}</b><small>CUP de saldo</small><em>${p.available ? `${usd(p.price_usd)} USD` : 'Agotado'}</em></label></div>`,
 		)
 		.join('')
 	const any = first >= 0
-	return `<h1>Recarga saldo a cualquier móvil cubano</h1><p class="sub">Pagas con QvaPay y te llega en minutos.</p>
-		<form id="f" novalidate><span class="lbl">Paquete</span><div class="pk">${cards || '<p class="sub">No hay paquetes ahora mismo.</p>'}</div>
-		<label class="lbl" for="phone">Número que recibe</label>
-		<div class="tel"><span>+53</span><input type="tel" id="phone" inputmode="numeric" placeholder="5123 4567" autocomplete="tel-national" maxlength="9"></div>
+	return `<div class="hero">${PHONE_ICON}<div><h1>Recarga saldo a un móvil cubano</h1><p class="sub">Pagas con QvaPay. Llega en minutos.</p></div></div>
+		<form id="f" novalidate><p class="lbl"><i>1</i>Elige el saldo</p><div class="pk">${cards || '<p class="sub">No hay paquetes ahora mismo.</p>'}</div>
+		<label class="lbl" for="phone"><i>2</i>¿A qué número?</label>
+		<div class="tel" id="telbox"><span>+53</span><input type="tel" id="phone" inputmode="numeric" placeholder="5123 4567" autocomplete="tel-national"><s></s></div>
 		<p class="err" id="err"></p>
-		<ol class="how"><li><i>1</i>Pagas con QvaPay</li><li><i>2</i>Te mandan el saldo</li><li><i>3</i>Te llega al móvil</li></ol>
-		<p class="note">Si no se puede mandar, te devolvemos el dinero.</p>
 		<div class="bar"><button id="go" ${any ? '' : 'disabled'}>${any ? `Pagar <b id="tot">${usd(packs[first].price_usd)}</b> USD` : 'Agotado por ahora'}</button></div></form>
+		<div class="sheet" id="sheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="shT">
+			<h2 id="shT">¿El número está bien?</h2>
+			<div class="big" id="shPhone"></div>
+			<div class="row"><span>Saldo</span><b id="shSaldo"></b></div>
+			<div class="row"><span>Pagas</span><b id="shUsd"></b></div>
+			<p class="hint">Revísalo bien: una recarga enviada no se puede deshacer.</p>
+			<button id="shGo">Sí, pagar</button><button type="button" class="ghost" id="shBack">Corregir</button>
+		</div></div>
 		<script>
-		const f=document.getElementById('f'),err=document.getElementById('err'),go=document.getElementById('go'),ph=document.getElementById('phone'),tot=document.getElementById('tot')
+		const $=(i)=>document.getElementById(i),f=$('f'),err=$('err'),go=$('go'),ph=$('phone'),box=$('telbox'),tot=$('tot'),sheet=$('sheet')
+		// Solo cifras; si pegan el número con +53, 53 o 0053 delante, se quita. Se enseña como 5123 4567
+		const digits=(v)=>{let d=String(v).replace(/\\D/g,'');if(d.length>8)d=d.replace(/^(?:00)?53(?=\\d{8}$)/,'');return d}
+		const valid=(d)=>/^5\\d{7}$/.test(d)
+		const show=(d)=>d.length>4?d.slice(0,4)+' '+d.slice(4):d
+		const check=()=>{const d=digits(ph.value);box.classList.toggle('ok',valid(d));box.classList.toggle('bad',d.length>=8&&!valid(d));return d}
 		f.addEventListener('change',e=>{if(e.target.name==='pk'&&tot)tot.textContent=e.target.dataset.usd})
-		ph.addEventListener('input',()=>{let v=ph.value.replace(/\\D/g,'');if(v.length>8&&v.startsWith('53'))v=v.slice(2);v=v.slice(0,8);ph.value=v.length>4?v.slice(0,4)+' '+v.slice(4):v;err.textContent=''})
-		f.onsubmit=async(e)=>{e.preventDefault();err.textContent=''
-			const n=ph.value.replace(/\\D/g,'');if(!/^5\\d{7}$/.test(n)){err.textContent='Pon un móvil de 8 dígitos que empiece por 5';ph.focus();return}
-			const pk=f.querySelector('input[name=pk]:checked');go.disabled=true
-			try{const r=await fetch('/recargas/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:'+53'+n})})
+		ph.addEventListener('input',()=>{const d=digits(ph.value);const v=show(d.slice(0,8));if(ph.value!==v)ph.value=v;err.textContent='';check();if(d.length>8||(d.length===8&&!valid(d)))err.textContent='Los móviles cubanos tienen 8 cifras y empiezan por 5'})
+		ph.addEventListener('blur',()=>{const d=check();if(d&&!valid(d))err.textContent='Los móviles cubanos tienen 8 cifras y empiezan por 5'})
+		f.onsubmit=(e)=>{e.preventDefault();err.textContent=''
+			const d=check();if(!valid(d)){err.textContent=d?'Los móviles cubanos tienen 8 cifras y empiezan por 5':'Pon el número que recibe el saldo';ph.focus();return}
+			const pk=f.querySelector('input[name=pk]:checked');if(!pk)return
+			$('shPhone').textContent='+53 '+show(d);$('shSaldo').textContent=pk.dataset.saldo+' CUP';$('shUsd').textContent=pk.dataset.usd+' USD';$('shGo').textContent='Sí, pagar '+pk.dataset.usd+' USD'
+			sheet.hidden=false;$('shGo').focus()}
+		$('shBack').onclick=()=>{sheet.hidden=true;ph.focus()}
+		sheet.addEventListener('click',e=>{if(e.target===sheet){sheet.hidden=true}})
+		$('shGo').onclick=async()=>{const b=$('shGo');b.disabled=true
+			const pk=f.querySelector('input[name=pk]:checked')
+			try{const r=await fetch('/recargas/pedir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package:pk&&pk.value,phone:'+53'+digits(ph.value)})})
 				const j=await r.json();if(!r.ok)throw new Error(j.error||'Algo falló')
 				try{localStorage.setItem('tp.recarga',JSON.stringify({id:j.id,k:j.key}))}catch{}
 				location.href='/recargas/p/'+j.id+'?k='+j.key+'&pagar=1'
-			}catch(x){err.textContent=x.message;go.disabled=false}}
+			}catch(x){sheet.hidden=true;err.textContent=x.message;b.disabled=false}}
 		</script>`
 }
 

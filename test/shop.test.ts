@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { CreateOfferBody, P2POffer } from '../src/qvapay/types.ts'
-import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, followPrices, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, followPrices, shopPhone, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
 
 function memD1() {
 	const db = new DatabaseSync(':memory:')
@@ -308,4 +308,11 @@ test('lo que paga la tienda sigue a @skymind: su mediana de las últimas 6 h men
 	await saveConfig(db as never, { ...cfg, payFollow: false, payRate: 270 }, now)
 	await followPrices(d, now + 2, true)
 	assert.equal((await loadConfig(db as never)).payRate, 270)
+})
+
+test('el móvil de la recarga: solo Cubacel (+53 5…, 8 cifras), escrito como sea', () => {
+	for (const v of ['51234567', '5123 4567', '+53 5123 4567', '53 51234567', '0053-5123-4567', '(+53) 5123-4567', '+5351234567'])
+		assert.equal(shopPhone(v), '+5351234567', v)
+	for (const v of ['', '5123456', '512345678', '61234567', '71234567', '+1 5123 4567', '53 5123', 'abc', '+53 6123 4567', '535123456'])
+		assert.equal(shopPhone(v), null, v)
 })
