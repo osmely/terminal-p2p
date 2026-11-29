@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { CreateOfferBody, P2POffer } from '../src/qvapay/types.ts'
-import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, followPrices, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, followPrices, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
 
 function memD1() {
 	const db = new DatabaseSync(':memory:')
@@ -276,9 +276,36 @@ test('seguir a QvaPay: su precio menos el descuento, nunca por debajo del mínim
 	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 2 }] })
 	await followPrices(d, now + 3_700_000)
 	const cfg = await loadConfig(db as never)
-	const floor = Math.round((payOf(1000, cfg) + cfg.minMargin) * 100) / 100
+	const floor = Math.ceil(payOf(1000, cfg) * (100 + cfg.minMarginPct) - 1e-6) / 100
 	assert.deepEqual((await by())[1000], [floor, 2])
-	// Apagado: no toca nada
-	await saveConfig(db as never, { ...(await loadConfig(db as never)), follow: false }, now)
+	// Apagado (y sin seguir a @skymind): no toca nada
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), follow: false, payFollow: false }, now)
 	assert.equal(await followPrices(d, now + 9_000_000, true), null)
+})
+
+test('lo que paga la tienda sigue a @skymind: su mediana de las últimas 6 h menos payBelow; sin datos, queda', async () => {
+	const { db, d, now } = await setup()
+	d.fetcher = catalogFetch(CATALOG)
+	const feed = (mins: number, user: string, amount: number, receive: number) =>
+		db.prepare("INSERT INTO feed_log (t, rx, event, offer, coin, type, kind, status, amount, receive, username) VALUES (?, ?, 'created', ?, 'ETECSA', 'sell', 'fixed', 'open', ?, ?, ?)").bind(now - mins * 60_000, now - mins * 60_000, `o-${mins}-${user}`, amount, receive, user).run()
+	// Con 2 ofertas no alcanza: queda lo de la configuración (280)
+	await feed(10, 'skymind', 3.77, 1000)
+	await feed(20, 'skymind', 1.89, 500)
+	assert.equal(await skymindRate(db as never, now), null)
+	await followPrices(d, now, true)
+	assert.equal((await loadConfig(db as never)).payRate, 280)
+	// Una tercera (y la de otro usuario y una vieja no cuentan): mediana 265.3, la tienda pide 260.3
+	await feed(30, 'skymind', 7.54, 2000)
+	await feed(5, 'otro', 1, 300)
+	await feed(60 * 7, 'skymind', 1, 200)
+	assert.equal(await skymindRate(db as never, now), 265.3)
+	const r = await followPrices(d, now + 1, true)
+	assert.deepEqual(r?.pay, { ref: 265.3, rate: 260.3 })
+	const cfg = await loadConfig(db as never)
+	assert.equal(cfg.payRate, 260.3)
+	assert.equal(cfg.payRef, 265.3)
+	// Apagado: no la toca
+	await saveConfig(db as never, { ...cfg, payFollow: false, payRate: 270 }, now)
+	await followPrices(d, now + 2, true)
+	assert.equal((await loadConfig(db as never)).payRate, 270)
 })

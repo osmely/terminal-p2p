@@ -36,10 +36,16 @@ export interface ShopConfig {
 	// paquetes que ella no tiene, a mano
 	follow: boolean
 	discountPct: number
-	// Margen mínimo sobre lo que paga la tienda (USD): si QvaPay baja de ahí, el precio se queda en ese mínimo
-	minMargin: number
+	// El seguro: lo menos que se gana, en % sobre lo que paga la tienda. Si el precio de QvaPay menos el descuento dejara
+	// menos (QvaPay tarda en mover su tienda y el saldo se encareció en el P2P), el precio sube hasta ese mínimo
+	minMarginPct: number
+	// Lo que paga la tienda sigue a @skymind (cada hora, de sus ofertas en el feed): payBelow de saldo por QUSD menos que
+	// él, así a quien lo manda le conviene más la nuestra. payRef: el ratio de @skymind la última vez que se leyó
+	payFollow: boolean
+	payBelow: number
+	payRef?: number
 }
-export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 260, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, discountPct: 3, minMargin: 0.1 }
+export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 260, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, discountPct: 3, minMarginPct: 5, payFollow: true, payBelow: 5 }
 const ALLOWED = { minOps: [0, 5, 10, 25, 50, 100], minRating: [0, 4, 4.5], minDays: [0, 7, 30, 90, 180, 365] }
 
 export interface ShopEnv extends AlertEnv {
@@ -145,7 +151,10 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 		maxOffers: Math.round(n('maxOffers')),
 		follow: b.follow === undefined ? prev.follow : b.follow === true || b.follow === '1',
 		discountPct: Math.round(n('discountPct') * 10) / 10,
-		minMargin: Math.round(n('minMargin') * 100) / 100,
+		minMarginPct: Math.round(n('minMarginPct') * 10) / 10,
+		payFollow: b.payFollow === undefined ? prev.payFollow : b.payFollow === true || b.payFollow === '1',
+		payBelow: Math.round(n('payBelow') * 10) / 10,
+		...(prev.payRef ? { payRef: prev.payRef } : {}),
 	}
 	if (!(c.autoReleaseMin >= 1 && c.autoReleaseMin <= 1440)) return 'La liberación automática: de 1 a 1,440 minutos'
 	if (!(c.payRate >= 150 && c.payRate <= 400)) return 'Lo que paga la tienda: de 150 a 400 de saldo por QUSD'
@@ -153,7 +162,8 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 	if (!(c.publishMin >= 5 && c.publishMin <= 600)) return 'El tiempo publicada sin que la tomen: de 5 a 600 minutos'
 	if (!(c.maxOffers >= 1 && c.maxOffers <= 50)) return 'Ofertas a la vez: de 1 a 50'
 	if (!(c.discountPct >= 0 && c.discountPct <= 30)) return 'Más barato que QvaPay: de 0 a 30 por ciento'
-	if (!(c.minMargin >= 0 && c.minMargin <= 10)) return 'El margen mínimo: de 0 a 10 USD'
+	if (!(c.payBelow >= 0 && c.payBelow <= 50)) return 'Por debajo de @skymind: de 0 a 50 de saldo por QUSD'
+	if (!(c.minMarginPct >= 0 && c.minMarginPct <= 100)) return 'El margen mínimo: de 0 a 100 por ciento'
 	return c
 }
 export const saveConfig = (db: D1, c: ShopConfig, now: number) =>
@@ -197,23 +207,56 @@ export async function qvapayPrices(fetcher: typeof fetch = fetch): Promise<Map<n
 	}
 }
 
+// A cuánto publica @skymind (saldo por QUSD): la mediana de sus ofertas de ETECSA de las últimas 6 h en el feed (hacen
+// falta al menos 3). null si no publicó
+export const PAY_REF_USER = 'skymind'
+export async function skymindRate(db: D1, now: number): Promise<number | null> {
+	const rows =
+		(
+			await db
+				.prepare("SELECT amount, receive FROM feed_log WHERE coin = ? AND username = ? AND type = 'sell' AND event IN ('created', 'range_created') AND amount > 0 AND receive > 0 AND t > ? ORDER BY t DESC LIMIT 30")
+				.bind(COIN, PAY_REF_USER, now - 6 * 3_600_000)
+				.all<{ amount: number; receive: number }>()
+				.catch(() => ({ results: [] as { amount: number; receive: number }[] }))
+		).results ?? []
+	if (rows.length < 3) return null
+	const r = rows.map((x) => x.receive / x.amount).sort((a, b) => a - b)
+	const mid = r.length >> 1
+	return Math.round((r.length % 2 ? r[mid] : (r[mid - 1] + r[mid]) / 2) * 10) / 10
+}
+// Lo que paga la tienda, al día con @skymind (payBelow menos). Se guarda en la configuración; sin datos, queda como estaba
+async function followPay(db: D1, cfg: ShopConfig, now: number) {
+	const ref = await skymindRate(db, now)
+	if (ref === null) return null
+	const rate = Math.min(400, Math.max(150, Math.round((ref - cfg.payBelow) * 10) / 10))
+	if (rate !== cfg.payRate || ref !== cfg.payRef) {
+		cfg.payRate = rate
+		cfg.payRef = ref
+		await saveConfig(db, cfg, now)
+	}
+	return { ref, rate }
+}
+
 const FOLLOW_EVERY = 3_600_000
 const FOLLOW_RETRY = 600_000
 let followTried = 0
-// Una vez por hora: cada paquete que QvaPay también vende queda a su precio menos el descuento (nunca por debajo de lo que paga la tienda
-// más el margen mínimo). Si lleva más de 6 h sin poder leerlos, avisa una vez al día
+// Una vez por hora: primero lo que paga la tienda (si sigue a @skymind); luego cada paquete que QvaPay también vende
+// queda a su precio menos el descuento (nunca por debajo de lo que paga la tienda más el margen mínimo en %). Si lleva más de
+// 6 h sin poder leer los de QvaPay, avisa una vez al día
 export async function followPrices(d: ShopDeps, now: number, force = false) {
 	const db = d.env.DB
 	const cfg = await loadConfig(db)
-	if (!cfg.follow) return null
-	if (!force && now - followTried < FOLLOW_RETRY) return null
-	const last = (await db.prepare('SELECT MAX(ref_at) AS t FROM shop_packages').first<{ t: number | null }>())?.t ?? 0
-	if (!force && now - last < FOLLOW_EVERY) return null
+	if (!cfg.follow && !cfg.payFollow) return null
+	if (!force && now - followTried < (cfg.follow ? FOLLOW_RETRY : FOLLOW_EVERY)) return null
+	const last = cfg.follow ? ((await db.prepare('SELECT MAX(ref_at) AS t FROM shop_packages').first<{ t: number | null }>())?.t ?? 0) : 0
+	if (!force && cfg.follow && now - last < FOLLOW_EVERY) return null
 	followTried = now
+	const pay = cfg.payFollow ? await followPay(db, cfg, now) : null
+	if (!cfg.follow) return { changed: 0, ref: null, pay }
 	const ref = await qvapayPrices(d.fetcher)
 	if (!ref) {
 		if (now - last > 6 * FOLLOW_EVERY) await alertOnce(d, { id: 'precios' }, `prices-fail-${Math.floor(now / 86_400_000)}`, 'no pude leer los precios de la tienda de QvaPay. Los precios se quedan como estaban.', now)
-		return null
+		return pay ? { changed: 0, ref: null, pay } : null
 	}
 	let changed = 0
 	for (const p of await listPackages(db, true)) {
@@ -222,12 +265,12 @@ export async function followPrices(d: ShopDeps, now: number, force = false) {
 			if (p.ref_usd != null) await db.prepare('UPDATE shop_packages SET ref_usd = NULL, ref_at = NULL WHERE id = ?').bind(p.id).run()
 			continue
 		}
-		const floor = Math.round((payOf(p.saldo, cfg) + cfg.minMargin) * 100) / 100
+		const floor = Math.ceil(payOf(p.saldo, cfg) * (100 + cfg.minMarginPct) - 1e-6) / 100
 		const price = Math.max(Math.floor(theirs * (100 - cfg.discountPct) + 1e-6) / 100, floor)
 		if (price !== p.price_usd) changed++
 		await db.prepare('UPDATE shop_packages SET ref_usd = ?, ref_at = ?, price_usd = ?, updated_at = CASE WHEN price_usd = ? THEN updated_at ELSE ? END WHERE id = ?').bind(theirs, now, price, price, now, p.id).run()
 	}
-	return { changed, ref }
+	return { changed, ref, pay }
 }
 
 // ── Lo que hay para vender ────────────────────────────────────────────
