@@ -13,6 +13,7 @@ import { GROWTH_CSS, GROWTH_JS, growthHtml, loadGrowth } from './growth.ts'
 import { collect, inCuba, isCoin, query, RANGES, withoutPro, type RatesData } from './rates.ts'
 import { RELAY_PREFIX, relay } from './relay.ts'
 import { clientIp, readWho, tokenPrint, whoCookie } from './session.ts'
+import { shopCron, shopPages, shopSupplierApi, shopWebhook, type ShopWebEnv } from './shop-web.ts'
 import { cleanupLog, hourKey, logUser } from './userlog.ts'
 import { accessOf, profileAccess, relayAccess } from './blocks.ts'
 import { cleanupIncidents, relayIncident } from './incidents.ts'
@@ -233,6 +234,17 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		return Response.redirect(`${app}/?de=oferta#p2p/${shared[1].toLowerCase()}`, 302)
 	}
 	// Plan Pro, en el dominio del terminal. Pedir facturas tiene tope
+	// Tienda de recargas: el aviso de pago de QvaPay, la página pública (en la web) y lo que pide el terminal del proveedor
+	if (url.pathname === '/api/shop/webhook' && req.method === 'POST') return secure(await shopWebhook(req, env as unknown as ShopWebEnv, (p) => ctx.waitUntil(p)))
+	if (folderFor(url.hostname) === 'site' && (url.pathname === '/recargas' || url.pathname.startsWith('/recargas/'))) {
+		const r = await shopPages(req, url, env as unknown as ShopWebEnv)
+		if (r) return secure(r)
+	}
+	if (folderFor(url.hostname) === 'app' && url.pathname.startsWith('/shop/')) {
+		if (!(await underLimit(env.STATUS_LIMIT, req))) return secure(jsonError(429, 'Demasiadas consultas seguidas: espera un minuto'))
+		const r = await shopSupplierApi(req, url, env as unknown as ShopWebEnv)
+		if (r) return secure(r)
+	}
 	if (folderFor(url.hostname) === 'app' && (url.pathname.startsWith('/pro/') || url.pathname === '/api/pro/webhook')) {
 		const guarded = url.pathname === '/pro/checkout' || url.pathname === '/pro/refund' || url.pathname === '/pro/telegram/link' || url.pathname === '/pro/trial' || url.pathname === '/pro/alerts/add' || (url.pathname === '/pro/radar/server' && (await req.clone().json().catch(() => null))?.action === 'connect')
 			if (req.method === 'POST' && guarded && !(await underLimit(env.PRO_LIMIT, req))) return secure(jsonError(429, 'Demasiados intentos: espera un minuto'))
@@ -271,7 +283,7 @@ function proMarkup(res: Response, on: boolean) {
 		.transform(res)
 }
 
-const STAGING_OPEN = new Set(['/api/pro/webhook', '/pro/webhook', '/pro/telegram/webhook', '/api/p2p/feed', '/data/live-move'])
+const STAGING_OPEN = new Set(['/api/shop/webhook', '/api/pro/webhook', '/pro/webhook', '/pro/telegram/webhook', '/api/p2p/feed', '/data/live-move'])
 // La mini app de Telegram se abre en un visor del propio Telegram, que no sabe pedir la contraseña: en staging quedan
 // abiertas su página y lo público que lee (el libro, el histórico y la librería del gráfico, lo mismo que en producción)
 const MINI_OPEN = new Set(['/mini', '/mini/', '/mini/mini.js', '/data/book', '/data/rates', '/favicon.svg', '/vendor/lightweight-charts.js'])
@@ -359,6 +371,12 @@ export default {
 			} catch (err) {
 				console.error(`pro: ${(err as Error).message}`)
 			}
+		// La tienda de recargas: pagos, proveedores, plazos y liberaciones
+		try {
+			await shopCron(env as unknown as ShopWebEnv, Date.now())
+		} catch (err) {
+			console.error(`tienda: ${(err as Error).message}`)
+		}
 		// Una vez al día (09:00 UTC, las 5:00 en Cuba): los pagos se repasan con QvaPay y se guarda una copia de Pro
 		if (at % 86_400_000 === 9 * 3600_000) await dailyPro(env as unknown as ProEnv, at)
 		// A las 14:00 UTC (las 10:00 en Cuba, no de madrugada): el aviso por Telegram a quien se le acaban los días

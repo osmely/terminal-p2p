@@ -82,7 +82,7 @@ interface Seen {
 export const CHAT_SIGN = '⚡ Opero con Terminal P2P · terminalp2p.com'
 export function chatSignOn() {
 	try {
-		return (globalThis as { localStorage?: Storage }).localStorage?.getItem('tp.chatSign') !== '0'
+		return (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem('tp.chatSign') !== '0'
 	} catch {
 		return true
 	}
