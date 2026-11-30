@@ -4,6 +4,8 @@
 	'html.title': 'Terminal P2P · Mercado P2P de QvaPay',
 	'html.brandTitle': 'Ir a la portada de Terminal P2P',
 	'html.brandAria': 'Terminal P2P: ir a la portada',
+	'html.shop': 'Tienda',
+	'html.shopTitle': 'Tienda: recargas de saldo móvil pagando con QvaPay',
 	'html.connecting': 'Conectando…',
 	'html.help': 'Ayuda',
 	'html.helpStart': 'Primeros pasos',

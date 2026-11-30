@@ -182,8 +182,7 @@ async function loadBook() {
 		state.book = await getJSON(`/api/book?coin=${state.coin}`)
 		render()
 	} catch (e) {
-		setStatus(tl('app.noConnection'))
-		$('dot').className = 'dot stale'
+		// Sin conexión: se queda el último libro
 	}
 }
 
@@ -467,15 +466,12 @@ function render() {
 		$('bids').innerHTML = ''
 		$('spread').className = 'spread'
 		$('spread').textContent = tl('app.noLiveBook')
-		setStatus(tl('app.connectForLive'))
-		$('dot').className = 'dot stale'
 		renderStats(b, asks, bids)
 		renderInsight(b, asks, bids)
 		renderActivity(b)
 		drawActive()
 		return
 	}
-	renderStatus(b)
 	// Sin cuenta: el libro público con los nombres tapados, y una línea para conectarla
 	if ($('anonHint').hidden === !!b.anon) {
 		$('anonHint').hidden = !b.anon
@@ -486,36 +482,6 @@ function render() {
 	renderInsight(b, asks, bids)
 	renderActivity(b)
 	drawActive()
-}
-
-// Solo se ve el punto; el texto queda al pasar el ratón y para lectores de pantalla
-function setStatus(text) {
-	$('updated').textContent = text
-	$('statusPill').title = text
-}
-
-function renderStatus(b) {
-	// Si QvaPay rechaza la lectura de los dos lados, no es "actualizado": no hay libro
-	if (b.ask.error && b.bid.error) {
-		setStatus(tl('app.noBookAccess'))
-		$('dot').className = 'dot stale'
-		return
-	}
-	const times = [b.ask.updatedAt, b.bid.updatedAt].filter(Boolean)
-	if (!times.length) {
-		setStatus(tl('app.readingBook'))
-		$('dot').className = 'dot'
-		return
-	}
-	// El libro llega empujado por el servidor (con Pro, en cuanto cambia; sin Pro, cada 10 s): para el usuario, «en vivo»
-	if (b.realtime) {
-		setStatus(tl('app.live'))
-		$('dot').className = 'dot live'
-		return
-	}
-	const age = b.serverTime - Math.min(...times)
-	setStatus(tl('app.updatedAgo', { ago: ago(age) }))
-	$('dot').className = `dot ${age < 30_000 ? 'live' : 'stale'}`
 }
 
 function renderStats(b, asks, bids) {

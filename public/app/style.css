@@ -155,16 +155,14 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .brand { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; font-weight: 700; letter-spacing: -0.01em; }
 .brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; }
 .nav-spacer { flex: 1; }
-.status-pill {
-	display: flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px;
-	background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; color: var(--text-2); white-space: nowrap;
+/* La tienda: amarilla, para que se vea en la barra (igual en claro y oscuro) */
+.shop-btn {
+	display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 13px 0 10px; border-radius: var(--r-sm); flex: none;
+	background: #ffc400; color: #1a1300; font-size: 13.5px; font-weight: 800; text-decoration: none; white-space: nowrap;
+	box-shadow: 0 0 0 3px rgba(255, 196, 0, 0.22), 0 4px 14px rgba(255, 196, 0, 0.28);
 }
-/* Solo el punto: el texto queda en el title y para lectores de pantalla */
-.status-pill { padding: 8px; }
-#updated { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
-.dot.live { background: var(--bid); box-shadow: 0 0 0 3px var(--bid-bg); }
-.dot.stale { background: var(--warn); }
+.shop-btn:hover { background: #ffd23d; }
+.shop-btn svg { flex: none; }
 :root[data-theme='light'] .i-sun, :root:not([data-theme='light']) .i-moon { display: none; }
 .account { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .acct { display: flex; align-items: center; gap: 9px; padding: 4px 6px 4px 4px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); }
@@ -972,6 +970,9 @@ a.icon-btn { text-decoration: none; }
 	/* Solo el icono en el móvil */
 	.help-btn { width: 34px; padding: 0; justify-content: center; }
 	.help-label { display: none; }
+	/* Solo el icono en el móvil, dentro del botón amarillo */
+	.shop-btn { width: 38px; padding: 0; justify-content: center; }
+	.shop-label { display: none; }
 	/* El botón no está en el borde: la lista va de lado a lado bajo la barra */
 	.help { position: static; }
 	.help-menu { left: 12px; right: 12px; width: auto; top: calc(100% + 6px); }
