@@ -14,7 +14,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { isSealed, open, restoreSql, tablesOf } from '../worker/backup.ts'
+import { isSealed, isSealedFull, open, openFull, restoreSql, tablesOf } from '../worker/backup.ts'
 
 const args = process.argv.slice(2)
 const file = args.find((a) => !a.startsWith('--'))
@@ -39,10 +39,21 @@ function ask(question: string, hidden = false): Promise<string> {
 	)
 }
 
-let text = readFileSync(file, 'utf8')
-if (isSealed(text)) text = await open(text, process.env.BACKUP_KEY || (await ask('BACKUP_KEY: ', true)))
-const copy = JSON.parse(text) as { at?: string }
-const tables = tablesOf(copy)
+const bytes = readFileSync(file)
+const key = async () => process.env.BACKUP_KEY || (await ask('BACKUP_KEY: ', true))
+let copy: { at?: string }
+let tables: ReturnType<typeof tablesOf>
+// La completa de ahora va por partes (binaria); la de Pro y las de antes, en un solo texto
+if (isSealedFull(bytes)) {
+	const f = await openFull(bytes, await key())
+	copy = { at: f.at }
+	tables = f.tables
+} else {
+	let text = bytes.toString('utf8')
+	if (isSealed(text)) text = await open(text, await key())
+	copy = JSON.parse(text) as { at?: string }
+	tables = tablesOf(copy)
+}
 if (!Object.keys(tables).length) throw new Error('El archivo no parece una copia de Pro')
 
 console.log(`Copia del ${copy.at ?? '?'}:`)

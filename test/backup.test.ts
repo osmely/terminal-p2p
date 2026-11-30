@@ -162,3 +162,29 @@ test('la copia diaria lleva los pedidos de la tienda', async () => {
 	assert.equal(s.tables.shop_orders[0].phone, '+5351234567')
 	assert.ok(s.tables.shop_packages.length > 0)
 })
+
+test('la copia completa va por partes (binaria): se abre fila a fila y se restaura igual; con otra clave, falla', async () => {
+	const { sealFull, openFull, isSealedFull } = await import('../worker/backup.ts')
+	const a = memD1()
+	fill(a.db)
+	// Más filas que una página, con una columna llamada «t» como en feed_log
+	const ins = a.db.prepare('INSERT INTO rates (coin, t, average) VALUES (?, ?, ?)')
+	for (let i = 0; i < 12_000; i++) ins.run('BANK_CUP', i, 500 + (i % 7))
+	const f = await sealFull(a.d1 as never, T0, 'k')
+	assert.equal(isSealedFull(f.file), true)
+	assert.equal(new TextDecoder().decode(f.file).includes('ana'), false)
+	assert.equal(f.counts.rates, 12_000)
+	const back = await openFull(f.file, 'k')
+	assert.equal(back.at, new Date(T0).toISOString())
+	assert.equal(back.tables.rates.length, 12_000)
+	assert.equal('backup_code' in back.tables.pro_checkouts[0], false)
+	await assert.rejects(openFull(f.file, 'otra'), /Clave equivocada/)
+	const b = memD1()
+	b.db.exec(restoreSql(back.tables))
+	for (const t of ['rates', 'pro_licenses', 'pro_refunds', 'user_blocks']) {
+		const rows = (d: DatabaseSync) => d.prepare(`SELECT * FROM ${t}`).all().map((r) => JSON.stringify(r)).sort()
+		assert.deepEqual(rows(b.db), rows(a.db), t)
+	}
+	// La de Pro no se confunde con la completa
+	assert.equal(isSealedFull(new TextEncoder().encode(await seal('{}', 'k'))), false)
+})

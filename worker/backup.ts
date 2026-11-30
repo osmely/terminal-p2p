@@ -100,7 +100,11 @@ export function tablesOf(s: unknown): Record<string, Row[]> {
 
 // Cloudflare no deja más de 100,000 iteraciones de PBKDF2
 const ITER = 100_000
-const b64 = (u: Uint8Array) => btoa(Array.from(u, (c) => String.fromCharCode(c)).join(''))
+const b64 = (u: Uint8Array) => {
+	let out = ''
+	for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode(...u.subarray(i, i + 0x8000))
+	return btoa(out)
+}
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
 async function keyOf(passphrase: string, salt: Uint8Array<ArrayBuffer>, iter: number) {
@@ -133,6 +137,92 @@ export async function open(sealed: string, passphrase: string) {
 	return new TextDecoder().decode(e.gzip ? await pipe(plain, new DecompressionStream('gzip')) : plain)
 }
 
+// ── Copia completa por partes ─────────────────────────────────────────
+// La base entera ya no cabe en un solo texto («Invalid string length»): se escribe fila a fila, una línea JSON por
+// fila, en un gzip que comprime al vuelo; se cifra lo comprimido y va como archivo binario: una línea de cabecera (lo
+// necesario para descifrar, menos la clave) y detrás los bytes cifrados, sin base64. Las líneas: la primera
+// {v:3, at}; ["tabla", nombre] antes de las filas de cada tabla; cada fila, un objeto
+
+const NL = 10
+
+export async function sealFull(db: D1, now: number, passphrase: string) {
+	const list = (await db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").all<{ name: string; sql: string | null }>()).results.filter((r) => !SKIP.test(r.name))
+	const gz = new CompressionStream('gzip')
+	const w = gz.writable.getWriter()
+	const zippedP = new Response(gz.readable).arrayBuffer()
+	const enc = new TextEncoder()
+	const at = new Date(now).toISOString()
+	const counts: Record<string, number> = {}
+	await w.write(enc.encode(`${JSON.stringify({ v: 3, at })}\n`))
+	for (const { name: t, sql } of list) {
+		const order = /without\s+rowid/i.test(sql ?? '')
+			? (await db.prepare('SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk').bind(t).all<{ name: string }>()).results.map((c) => c.name).join(', ')
+			: 'rowid'
+		counts[t] = 0
+		await w.write(enc.encode(`${JSON.stringify(['tabla', t])}\n`))
+		for (let off = 0; ; off += PAGE) {
+			const page = (await db.prepare(`SELECT * FROM ${t} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(PAGE, off).all<Row>()).results
+			if (page.length) await w.write(enc.encode(`${page.map((r) => JSON.stringify(t === 'pro_checkouts' ? (({ backup_code: _, ...x }) => x)(r) : r)).join('\n')}\n`))
+			counts[t] += page.length
+			if (page.length < PAGE) break
+		}
+	}
+	await w.close()
+	const salt = crypto.getRandomValues(new Uint8Array(16))
+	const iv = crypto.getRandomValues(new Uint8Array(12))
+	const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyOf(passphrase, salt, ITER), await zippedP))
+	const head = enc.encode(`${JSON.stringify({ tp: 'terminalp2p-copia', v: 2, kdf: 'PBKDF2-SHA256', iter: ITER, cipher: 'AES-256-GCM', gzip: true, format: 'lineas', salt: b64(salt), iv: b64(iv) })}\n`)
+	const file = new Uint8Array(head.length + data.length)
+	file.set(head)
+	file.set(data, head.length)
+	return { file, at, counts, rows: Object.values(counts).reduce((a, n) => a + n, 0) }
+}
+
+// ¿Es una copia por partes (v2, binaria)? Se mira solo la cabecera
+export function isSealedFull(bytes: Uint8Array) {
+	const end = bytes.indexOf(NL)
+	if (end < 0) return false
+	try {
+		const h = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end))) as { tp?: string; v?: number }
+		return h.tp === 'terminalp2p-copia' && h.v === 2
+	} catch {
+		return false
+	}
+}
+
+// Abre una copia por partes y la deja como tablas, leyendo línea a línea (sin armar el texto entero)
+export async function openFull(bytes: Uint8Array, passphrase: string): Promise<{ at: string; tables: Record<string, Row[]> }> {
+	const end = bytes.indexOf(NL)
+	const h = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end))) as { iter: number; salt: string; iv: string }
+	let zipped: ArrayBuffer
+	try {
+		zipped = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(h.iv) }, await keyOf(passphrase, unb64(h.salt), h.iter), bytes.slice(end + 1))
+	} catch {
+		throw new Error('Clave equivocada o archivo dañado')
+	}
+	const reader = new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader()
+	const tables: Record<string, Row[]> = {}
+	let at = ''
+	let cur: Row[] | null = null
+	let rest = ''
+	const line = (l: string) => {
+		if (!l) return
+		const v = JSON.parse(l) as unknown
+		if (Array.isArray(v)) tables[v[1] as string] = cur = []
+		else if (cur) cur.push(v as Row)
+		else at = (v as { at: string }).at
+	}
+	for (;;) {
+		const { value, done } = await reader.read()
+		if (done) break
+		const parts = (rest + value).split('\n')
+		rest = parts.pop()!
+		for (const l of parts) line(l)
+	}
+	line(rest)
+	return { at, tables }
+}
+
 // ── Fuera de Cloudflare ───────────────────────────────────────────────
 
 export interface BackupEnv extends AlertEnv {
@@ -144,22 +234,33 @@ export interface BackupEnv extends AlertEnv {
 // bot, no se manda
 export async function sendBackup(env: BackupEnv, now: number, fetcher: typeof fetch = fetch, full = false) {
 	if (!env.BACKUP_KEY || !alertsReady(env)) return null
-	const s = full ? await fullSnapshot(env.DB, now) : await snapshot(env.DB, now)
-	const sealed = await seal(JSON.stringify(s), env.BACKUP_KEY)
-	const day = s.at.slice(0, 10)
-	const n = (t: string) => (s.tables[t] ?? []).length
-	const rows = Object.values(s.tables).reduce((a, r) => a + r.length, 0)
+	let body: Uint8Array<ArrayBuffer> | string
+	let day: string
+	let rows: number
+	let counts: Record<string, number>
+	if (full) {
+		const f = await sealFull(env.DB, now, env.BACKUP_KEY)
+		;({ file: body, counts, rows } = f)
+		day = f.at.slice(0, 10)
+	} else {
+		const s = await snapshot(env.DB, now)
+		body = await seal(JSON.stringify(s), env.BACKUP_KEY)
+		day = s.at.slice(0, 10)
+		counts = Object.fromEntries(Object.entries(s.tables).map(([t, r]) => [t, r.length]))
+		rows = Object.values(counts).reduce((a, n) => a + n, 0)
+	}
+	const n = (t: string) => counts[t] ?? 0
 	const form = new FormData()
 	form.append('chat_id', env.ALERT_CHAT!)
 	form.append(
 		'caption',
-		`${env.STAGING === '1' ? '🧪 STAGING · ' : ''}🗄 ${full ? `Copia completa del ${day}, cifrada: ${Object.keys(s.tables).length} tablas, ${rows.toLocaleString('en-US')} filas (Pro, tasas, volumen, métricas y simulador)` : `Copia de Pro y la tienda del ${day}, cifrada: ${n('pro_licenses')} cuentas, ${n('pro_checkouts')} compras, ${n('pro_refunds')} devoluciones, ${n('shop_orders')} pedidos de la tienda`}. Guárdala; se restaura con scripts/restaurar-copia.ts y tu BACKUP_KEY.`,
+		`${env.STAGING === '1' ? '🧪 STAGING · ' : ''}🗄 ${full ? `Copia completa del ${day}, cifrada: ${Object.keys(counts).length} tablas, ${rows.toLocaleString('en-US')} filas (Pro, tasas, volumen, métricas y simulador)` : `Copia de Pro y la tienda del ${day}, cifrada: ${n('pro_licenses')} cuentas, ${n('pro_checkouts')} compras, ${n('pro_refunds')} devoluciones, ${n('shop_orders')} pedidos de la tienda`}. Guárdala; se restaura con scripts/restaurar-copia.ts y tu BACKUP_KEY.`,
 	)
-	form.append('document', new Blob([sealed], { type: 'application/json' }), `terminalp2p-${full ? 'completa' : 'pro'}-${env.STAGING === '1' ? 'staging-' : ''}${day}.copia`)
+	form.append('document', new Blob([body], { type: full ? 'application/octet-stream' : 'application/json' }), `terminalp2p-${full ? 'completa' : 'pro'}-${env.STAGING === '1' ? 'staging-' : ''}${day}.copia`)
 	const res = await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: 'POST', body: form })
 	const j = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string }
 	if (!j.ok) throw new Error(`Telegram no aceptó la copia: ${j.description ?? res.status}`)
-	return { day, bytes: sealed.length, rows, full }
+	return { day, bytes: body.length, rows, full }
 }
 
 // ── Restaurar ─────────────────────────────────────────────────────────
