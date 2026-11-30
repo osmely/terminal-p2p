@@ -757,10 +757,19 @@ function groupRow(g, side, cum, maxCum) {
 	const mine = typeof myUsername === 'function' && g.members.some((l) => myUsername() === l.user)
 	const mark = groupMark(g)
 	const n = g.members.length
-	return `<div class="lvl grp ${dim ? 'dim' : ''} ${mine ? 'mine' : ''} ${mark?.cls ?? ''}" data-uuid="${best.uuid}" data-side="${side}" data-group="${g.key}"
+	// Soltadas varias veces: si lo son todas las del rango (o la única), rayas como en una oferta suelta; si solo
+	// algunas, la marca sin rayas (que no se raye lo que está bien)
+	const bad = g.members.filter((l) => (l.reopens ?? 0) >= REOPEN_MARK)
+	const reop = bad.length > 0 && bad.length === n
+	const reopTag = !bad.length
+		? ''
+		: n === 1
+			? `<span class="reop-tag" title="${esc(tl('app.tipReopens', { n: String(best.reopens) }))}">↺${best.reopens}</span>`
+			: `<span class="reop-tag" title="${esc(tl('app.tipReopensSome', { n: String(bad.length), total: String(n) }))}">↺${bad.length === n ? '' : `${bad.length}/${n}`}</span>`
+	return `<div class="lvl grp ${dim ? 'dim' : ''} ${mine ? 'mine' : ''} ${reop ? 'reop' : ''} ${mark?.cls ?? ''}" data-uuid="${best.uuid}" data-side="${side}" data-group="${g.key}"
 		style="${mark?.style ?? ''}background-image:linear-gradient(to left, ${color} ${w}%, transparent ${w}%)">
 		<span class="p">${fmtP(g.price)}</span><span class="u">${fmtU(g.usd)}</span><span class="c">${fmtU(cum)}</span>
-		<span class="who">${tl('app.nOffers', { n })}${mine ? ` · <b class="you">${tl('app.you')}</b>` : ''} · <em${best.user === '—' ? ' class="anon"' : ` title="${tl('app.seeProfileOf', { user: esc(best.user) })}"`}>${esc(best.user)}</em></span></div>`
+		<span class="who">${reopTag}${tl('app.nOffers', { n })}${mine ? ` · <b class="you">${tl('app.you')}</b>` : ''} · <em${best.user === '—' ? ' class="anon"' : ` title="${tl('app.seeProfileOf', { user: esc(best.user) })}"`}>${esc(best.user)}</em></span></div>`
 }
 
 function groupTip(g, side) {

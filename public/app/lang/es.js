@@ -340,6 +340,7 @@
 	'app.tipBank': 'Tarjeta de {bank}',
 	'app.tipVipOnly': '👑 Solo cuentas VIP',
 	'app.tipReopens': '↺ La tomaron y la soltaron {n} veces: puede costar pagarle',
+	'app.tipReopensSome': '↺ {n} de {total} las tomaron y soltaron varias veces',
 	'app.tipPromoted': '★ Puesto promocionado',
 	'app.tipOutlier': '⚠️ Precio atípico: probable error',
 	'app.tipClick': 'Clic para ver y tomar la oferta',
