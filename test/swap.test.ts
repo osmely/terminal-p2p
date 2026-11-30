@@ -339,6 +339,24 @@ test('radar vendiendo: pide tus datos, nunca más que tu saldo y se los manda al
 	noCancels(fake.calls)
 })
 
+test('radar vendiendo «Sin datos de cobro»: toma igual y el chat solo lleva la firma del terminal', async () => {
+	const body = { offer: 'b1', amount: 50, side: 'sell', coin: 'BANK_CUP', price: 1040, details: [], noDetails: true }
+	signBox.delete('tp.chatSign')
+	try {
+		const { fake, post } = await radarSetup()
+		const r = (await post(body)).body
+		assert.deepEqual([r.ok, r.chatSent], [true, true])
+		assert.equal(fake.calls[1], 'chat:b1:⚡ Opero con terminalp2p.com')
+		noCancels(fake.calls)
+	} finally {
+		signBox.set('tp.chatSign', '0')
+	}
+	// Sin firma no se manda nada por el chat
+	const { fake, post } = await radarSetup()
+	assert.equal((await post(body)).body.ok, true)
+	assert.equal(fake.calls.filter((c) => c.startsWith('chat:')).length, 0)
+})
+
 test('radar: con la cuenta restringida en el terminal, la toma falla con su código para que el radar se apague', async () => {
 	const { QvaPayError } = await import('../src/qvapay/client.ts')
 	const { fake, post } = await radarSetup()
@@ -466,7 +484,7 @@ test('firma en el chat: comprando saluda con la firma; vendiendo la firma va al 
 		// El saludo sale sin esperar (para no frenar la toma): se le da un momento
 		await new Promise((r) => setTimeout(r, 10))
 		const chats = fake.calls.filter((c) => c.startsWith('chat:'))
-		assert.deepEqual(chats, ['chat:s1:Hola. Te compro 20 QUSD desde Terminal P2P. Te pago ahora mismo.\n⚡ Opero con Terminal P2P · terminalp2p.com', 'chat:s2:Hola. Te compro 70 QUSD desde Terminal P2P. Te pago ahora mismo.\n⚡ Opero con Terminal P2P · terminalp2p.com'])
+		assert.deepEqual(chats, ['chat:s1:Hola. Te compro 20 QUSD desde Terminal P2P. Te pago ahora mismo.\n⚡ Opero con terminalp2p.com', 'chat:s2:Hola. Te compro 70 QUSD desde Terminal P2P. Te pago ahora mismo.\n⚡ Opero con terminalp2p.com'])
 	} finally {
 		signBox.set('tp.chatSign', '0')
 	}

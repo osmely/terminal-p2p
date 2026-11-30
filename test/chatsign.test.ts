@@ -10,7 +10,7 @@ test('firma en el chat: puesta salvo que se quite en este navegador', () => {
 	try {
 		assert.equal(chatSignOn(), true)
 		assert.equal(signed('Hola. Vendo 50 QUSD desde Terminal P2P.'), `Hola. Vendo 50 QUSD desde Terminal P2P.\n${CHAT_SIGN}`)
-		assert.equal(CHAT_SIGN, '⚡ Opero con Terminal P2P · terminalp2p.com')
+		assert.equal(CHAT_SIGN, '⚡ Opero con terminalp2p.com')
 		box.set('tp.chatSign', '0')
 		assert.equal(chatSignOn(), false)
 		assert.equal(signed('Hola.'), 'Hola.')

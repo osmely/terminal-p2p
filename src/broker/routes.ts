@@ -79,7 +79,7 @@ interface Seen {
 // La firma del terminal en el chat de cada operación: una línea al final de lo que el terminal escribe por ti, siempre
 // (para crecer). tp.chatSign = '0' en el navegador la quita: solo lo usan las pruebas; sin firma, el terminal solo manda
 // lo necesario (tus datos al vender)
-export const CHAT_SIGN = '⚡ Opero con Terminal P2P · terminalp2p.com'
+export const CHAT_SIGN = '⚡ Opero con terminalp2p.com'
 export function chatSignOn() {
 	try {
 		return (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem('tp.chatSign') !== '0'
@@ -629,12 +629,15 @@ export class Broker {
 		// Vendiendo, el comprador recibe tus datos por el chat
 		let chatSent: boolean | undefined
 		if (side === 'sell') {
-			const text = signed(`Hola. Vendo ${t.amount} QUSD desde Terminal P2P. Págame aquí:\n${details.map((d) => `${d.label}: ${d.value}`).join('\n')}`)
-			chatSent = await acc.client
-				.sendChat(t.offer, text.slice(0, 599), held.order ?? undefined, urgent)
-				.then(() => true)
-				.catch(() => false)
-			if (!chatSent) notes.push(tl('routes.chatNotSent', { user }))
+			// Sin datos de cobro: solo la firma del terminal (y nada si la firma está apagada)
+			const text = details.length ? signed(`Hola. Vendo ${t.amount} QUSD desde Terminal P2P. Págame aquí:\n${details.map((d) => `${d.label}: ${d.value}`).join('\n')}`) : chatSignOn() ? CHAT_SIGN : ''
+			if (text) {
+				chatSent = await acc.client
+					.sendChat(t.offer, text.slice(0, 599), held.order ?? undefined, urgent)
+					.then(() => true)
+					.catch(() => false)
+				if (!chatSent) notes.push(tl('routes.chatNotSent', { user }))
+			}
 		} else greet(acc, t.offer, held.order, `Hola. Te compro ${t.amount} QUSD desde Terminal P2P. Te pago ahora mismo.`, urgent)
 		return { step, notes, chatSent, applyMs }
 	}
@@ -649,7 +652,8 @@ export class Broker {
 		const t = { offer: String(b.offer ?? ''), amount: round2(Number(b.amount)) }
 		if (!side || !TICKS.has(coin) || !(limit > 0) || !t.offer || !(t.amount >= 0.1)) return json(400, { error: tl('routes.badTake') })
 		const details = side === 'sell' ? payDetails(b.details) : []
-		if (side === 'sell' && !details.length) return json(400, { error: tl('routes.needDetails') })
+		// Una regla de venta «Sin datos de cobro» (noDetails): el chat solo lleva la firma; los datos los manda el vendedor
+		if (side === 'sell' && !details.length && b.noDetails !== true) return json(400, { error: tl('routes.needDetails') })
 		// El radar puede probar con otra oferta si pierde esta, pero solo si QvaPay deja tomar ya: si hubiera que esperar
 		// al cupo de tomas (2 por minuto), cuando llegue ya no estaría
 		if (b.noWait && acc.client.waitMs('apply') > 1500) return json(200, { ok: false, busy: true, error: tl('routes.noSlot') })
