@@ -876,6 +876,8 @@ async function book(url: URL, env: Env, ctx: ExecutionContext) {
 			orderMin: l.orderMin,
 			orderMax: l.orderMax,
 			vipOnly: l.vipOnly,
+			// Cuántas veces la tomaron y la soltaron (la marca ↺ del libro)
+			...(l.reopens ? { reopens: l.reopens } : {}),
 			outlier: isOutlier(l.price, ref[s], s),
 			// Para el libro del terminal sin cuenta (los nombres los tapa el terminal)
 			ops: l.ops,
