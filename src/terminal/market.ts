@@ -447,7 +447,12 @@ export class Market {
 			const promoted = res.promoted?.offer
 			const offers = promoted ? [promoted, ...res.data.filter((o) => o.uuid !== promoted.uuid)] : res.data
 			const ref = this.reference(tick)?.[side === 'ask' ? 'sell' : 'buy'] ?? null
-			const levels = offers.map((o) => toLevel(o, o.uuid === promoted?.uuid, ref)).filter((l) => l.usd > 0)
+			// QvaPay no dice cuántas veces se soltó cada oferta (lo cuenta el libro en vivo): se conserva lo que ya se sabía
+			const reopens = new Map(c[side].levels.filter((l) => l.reopens).map((l) => [l.uuid, l.reopens]))
+			const levels = offers
+				.map((o) => toLevel(o, o.uuid === promoted?.uuid, ref))
+				.filter((l) => l.usd > 0)
+				.map((l) => (reopens.has(l.uuid) ? { ...l, reopens: reopens.get(l.uuid) } : l))
 			levels.sort((a, b) => (side === 'ask' ? a.price - b.price : b.price - a.price))
 			this.diffActivity(c, side, c[side].levels, levels)
 			c[side] = { levels, total: res.total, updatedAt: Date.now(), error: null }

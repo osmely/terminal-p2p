@@ -163,3 +163,14 @@ test('radar: al encenderlo revisa lo que ya hay leyendo ahora con el token cada 
 		],
 	)
 })
+
+test('soltadas: al leer un lado con el token se conserva cuántas veces se soltó cada oferta (QvaPay no lo dice)', async () => {
+	const { market } = setup()
+	market.watch([{ tick: 'BANK_CUP', side: 'ask' }], () => {})
+	market.setLiveCoins(['BANK_CUP'])
+	await market.scanWatched()
+	const l = market.snapshot('BANK_CUP').ask.levels[0]
+	market.setLive('BANK_CUP', 'ask', [{ ...l, reopens: 4 }], 1)
+	await market.scanWatched()
+	assert.equal(market.snapshot('BANK_CUP').ask.levels[0].reopens, 4)
+})
