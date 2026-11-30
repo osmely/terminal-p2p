@@ -691,7 +691,7 @@ const markOf = (uuid) => {
 }
 
 // Desde cuántas veces tomada y soltada se marca una oferta (↺): casi siempre hay algún problema para pagarle
-const REOPEN_MARK = 2
+const REOPEN_MARK = 3
 // Tu cuenta es VIP (broker.js lo sabe): las «solo VIP» no se apagan
 const vipMe = () => typeof myVip === 'function' && myVip()
 

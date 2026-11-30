@@ -372,7 +372,7 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .lvl .who { font: 11.5px var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lvl .who em { font-style: normal; color: var(--text-2); }
 .flag { font-size: 10px; margin-left: 3px; }
-/* Tomada y soltada varias veces (app.js, REOPEN_MARK): rayas amarillas por encima de la barra de profundidad y la
+/* Tomada y soltada varias veces (app.js, REOPEN_MARK: 3 o más): rayas amarillas por encima de la barra de profundidad y la
    marca aparte, en amarillo */
 .lvl.reop::before {
 	content: ''; position: absolute; inset: 0; pointer-events: none;
