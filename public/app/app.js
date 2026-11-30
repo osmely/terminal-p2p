@@ -698,7 +698,7 @@ const vipMe = () => typeof myVip === 'function' && myVip()
 function levelRow(l, side, cum, maxCum) {
 	const color = side === 'ask' ? 'var(--ask-bg)' : 'var(--bid-bg)'
 	const w = maxCum ? Math.max(2, (cum / maxCum) * 100) : 0
-	const flags = [l.promoted ? '★' : '', l.kind === 'flexible' ? '↔' : '', l.requirements ? '🔒' : '', l.vipOnly ? '👑' : '', l.outlier ? '⚠️' : '', l.message ? '💬' : '', (l.reopens ?? 0) >= REOPEN_MARK ? `↺${l.reopens}` : '']
+	const flags = [l.promoted ? '★' : '', l.kind === 'flexible' ? '↔' : '', l.requirements ? '🔒' : '', l.vipOnly ? '👑' : '', l.outlier ? '⚠️' : '', l.message ? '💬' : '']
 		.filter(Boolean)
 		.join('')
 	const bank = l.bank ? `<span class="bank-tag" title="${tl('app.tipBank', { bank: esc(bankName(l.bank)) })}">${esc(bankShort(l.bank))}</span>` : ''
@@ -706,10 +706,13 @@ function levelRow(l, side, cum, maxCum) {
 	const mine = typeof myUsername === 'function' && myUsername() === l.user
 	const medal = rankMedal(l.user)
 	const mark = markOf(l.uuid)
-	return `<div class="lvl ${l.outlier || (l.vipOnly && !vipMe()) ? 'dim' : ''} ${mine ? 'mine' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
+	// Tomada y soltada varias veces: rayas amarillas en la fila y la marca aparte, que se vea
+	const reop = (l.reopens ?? 0) >= REOPEN_MARK
+	const reopTag = reop ? `<span class="reop-tag" title="${esc(tl('app.tipReopens', { n: String(l.reopens) }))}">↺${l.reopens}</span>` : ''
+	return `<div class="lvl ${l.outlier || (l.vipOnly && !vipMe()) ? 'dim' : ''} ${mine ? 'mine' : ''} ${reop ? 'reop' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
 		style="${mark?.style ?? ''}background-image:linear-gradient(to left, ${color} ${w}%, transparent ${w}%)">
 		<span class="p">${fmtP(l.price)}</span><span class="u">${fmtU(l.usd)}</span><span class="c">${fmtU(cum)}</span>
-		<span class="who">${mine ? `<b class="you">${tl('app.you')}</b>` : ''}${medal}<em${l.user === '—' ? ' class="anon"' : `${mine ? '' : onlineAttr(l.user)}${!mine && onlineCls(l.user) ? ` class="${onlineCls(l.user).trim()}"` : ''} title="${tl('app.seeProfileOf', { user: esc(l.user) })}"`}>${esc(l.user)}</em>${isPlatform(l.user) ? ` <span class="plat" title="${tl('app.platTitle')}">🏦</span>` : ''} ${l.ops}${bank}${flags ? `<span class="flag">${flags}</span>` : ''}</span></div>`
+		<span class="who">${reopTag}${mine ? `<b class="you">${tl('app.you')}</b>` : ''}${medal}<em${l.user === '—' ? ' class="anon"' : `${mine ? '' : onlineAttr(l.user)}${!mine && onlineCls(l.user) ? ` class="${onlineCls(l.user).trim()}"` : ''} title="${tl('app.seeProfileOf', { user: esc(l.user) })}"`}>${esc(l.user)}</em>${isPlatform(l.user) ? ` <span class="plat" title="${tl('app.platTitle')}">🏦</span>` : ''} ${l.ops}${bank}${flags ? `<span class="flag">${flags}</span>` : ''}</span></div>`
 }
 
 // ── Libro agrupado por rangos de precio ───────────────────────────────

@@ -299,7 +299,10 @@ export class LiveBook {
 			}
 		const ch = e ? this.book.apply(e) : null
 		if (e) {
-			if (ch?.act) this.radar?.onAct(ch.act.kind, ch.act.uuid, this.book.offers.get(ch.act.uuid), rx)
+			if (ch?.act) {
+				const o = this.book.offers.get(ch.act.uuid)
+				this.radar?.onAct(ch.act.kind, ch.act.uuid, o && { ...o, reopens: this.book.reopens.get(o.uuid)?.n ?? 0 }, rx)
+			}
 			this.events++
 			this.lastEvent = Date.now()
 		}
