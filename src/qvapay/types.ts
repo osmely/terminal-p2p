@@ -224,6 +224,8 @@ export interface Me {
 	golden_check: boolean
 	p2p_enabled: boolean
 	image?: string | null
+	// Cuenta VIP: puede tomar las ofertas «solo VIP»
+	vip?: boolean
 }
 
 // GET /user/extended: el perfil con sus números de P2P (con los que QvaPay mide min_completed y min_rating)

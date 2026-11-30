@@ -1371,7 +1371,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 				return json(400, { error: `Ese token es de @${check.username}, no de @${l.username}. Créalo con la cuenta que tiene Pro.`, code: 'OTHER_ACCOUNT' })
 			}
 			if (!check.kyc) return json(400, { error: 'Tu cuenta de QvaPay necesita el KYC aprobado para tomar ofertas.', code: 'KYC_REQUIRED' })
-			const entry: SealedToken = { username: l.username, uuid: check.uuid, sealed: await sealToken(String(b.token), l.username, secret), at: now, until: l.expires_at }
+			const entry: SealedToken = { username: l.username, uuid: check.uuid, sealed: await sealToken(String(b.token), l.username, secret), at: now, until: l.expires_at, vip: check.vip, vipAt: now }
 			t.detail = 'Radar en el servidor: conectó su token (solo comprar)'
 			return json(200, await store({ op: 'set', entry }))
 		}

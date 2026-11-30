@@ -2178,11 +2178,27 @@ async function pumpReq() {
 	}, REQ_GAP_MS)
 }
 
+// ¿Tu cuenta es VIP (puede tomar las «solo VIP»)? Lo dice QvaPay al conectar; si no lo dice, lo que se vio de ti en el
+// libro (se recuerda por si ahora no tienes ofertas a la vista)
+function myVip() {
+	const a = bk.acct
+	if (typeof a.vip === 'boolean') return a.vip
+	if (!a.username) return false
+	const k = `vip.${String(a.username).toLowerCase()}`
+	const seen = knownPeer(a.username)?.vip
+	try {
+		if (typeof seen === 'boolean') localStorage.setItem(k, seen ? '1' : '0')
+		return seen ?? localStorage.getItem(k) === '1'
+	} catch {
+		return !!seen
+	}
+}
+
 // Sin cuenta conectada el filtro no aplica (no se puede tomar nada y el libro quedaría vacío)
 function canTake(l, side) {
 	const a = bk.acct
 	if (!a.connected) return true
-	if (a.p2pEnabled === false || l.user === a.username || l.vipOnly) return false
+	if (a.p2pEnabled === false || l.user === a.username || (l.vipOnly && !myVip())) return false
 	// En una compra ajena vendes tú: hace falta saldo para lo mínimo que se puede tomar
 	if (side === 'bid' && !((a.balance ?? 0) >= (l.kind === 'flexible' ? l.orderMin || 0.01 : l.usd))) return false
 	reqReset()

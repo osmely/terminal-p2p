@@ -247,6 +247,8 @@ export class Broker {
 			kyc: me.kyc,
 			p2pEnabled: me.p2p_enabled,
 			gold: me.golden_check,
+			// VIP: puede tomar las ofertas «solo VIP». Si QvaPay no lo dice, null: el terminal lo mira en el libro
+			vip: typeof me.vip === 'boolean' ? me.vip : null,
 			image: me.image ?? null,
 			p2pCompleted: acc.stats?.completed ?? null,
 			p2pRating: acc.stats?.rating ?? null,
@@ -577,7 +579,7 @@ export class Broker {
 		step.user = fast ? fast.user : (o?.User?.username ?? '—')
 		const user = step.user
 		if (!fast) {
-			const problem = takeProblem(o, t.amount, side, coin, limit, acc.me.uuid)
+			const problem = takeProblem(o, t.amount, side, coin, limit, acc.me.uuid, acc.me.vip === true)
 			if (problem) return { step: { ...step, status: 'skipped' as const, error: problem }, notes }
 		}
 		const flexible = fast ? fast.kind === 'flexible' : o!.offer_kind === 'flexible'
@@ -847,7 +849,7 @@ export class Broker {
 				{ type: buying ? 'sell' : 'buy', coin, orderBy: 'best_rate', orderType: buying ? 'asc' : 'desc', take: SWAP_TAKE },
 			)
 			const offers = res.data
-				.filter((o) => o.status === 'open' && !o.pause && !o.only_vip && o.User?.uuid !== acc.me.uuid && o.requirements_met !== false)
+				.filter((o) => o.status === 'open' && !o.pause && (!o.only_vip || acc.me.vip === true) && o.User?.uuid !== acc.me.uuid && o.requirements_met !== false)
 				.map(swapOffer)
 				.filter((o) => o.usd > 0 && o.price > 0)
 			q = { user: acc.me.uuid, at: Date.now(), offers: dropOutliers(offers).sort((a, b) => (buying ? a.price - b.price : b.price - a.price)) }
@@ -863,7 +865,7 @@ export class Broker {
 		const o = await acc.client.getOffer(String(b.offer ?? ''))
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.type !== 'sell') return json(400, { error: tl('routes.buyOnlySell') })
-		if (o.only_vip) return json(400, { error: tl('routes.vipOnly') })
+		if (o.only_vip && acc.me.vip !== true) return json(400, { error: tl('routes.vipOnly') })
 		if (o.status === 'open' && o.pause) return json(409, { error: tl('routes.pausedRefresh', { reason: pausedError(o.pause) }) })
 		if (o.status !== 'open') return json(409, { error: tl('routes.thatOfferGone') })
 		const q = swapOffer(o)
@@ -884,7 +886,7 @@ export class Broker {
 		const o = await acc.client.getOffer(String(b.offer ?? ''))
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.type !== 'buy') return json(400, { error: tl('routes.sellOnlyBuy') })
-		if (o.only_vip) return json(400, { error: tl('routes.vipOnly') })
+		if (o.only_vip && acc.me.vip !== true) return json(400, { error: tl('routes.vipOnly') })
 		if (o.status === 'open' && o.pause) return json(409, { error: tl('routes.pausedRefresh', { reason: pausedError(o.pause) }) })
 		if (o.status !== 'open') return json(409, { error: tl('routes.thatOfferGone') })
 		const q = swapOffer(o)
@@ -1143,13 +1145,13 @@ export function heldTake(o: P2POffer, flexible: boolean, before: Set<string> | n
 }
 
 // Por qué una oferta ya no sirve para la orden inteligente (null si sirve tal cual se planeó)
-export function takeProblem(o: P2POffer | null, amount: number, side: 'buy' | 'sell', coin: string, limit: number, me: string): string | null {
+export function takeProblem(o: P2POffer | null, amount: number, side: 'buy' | 'sell', coin: string, limit: number, me: string, vip = false): string | null {
 	if (!o) return tl('routes.pGone')
 	if (o.coin !== coin || o.type !== (side === 'buy' ? 'sell' : 'buy')) return tl('routes.pMismatch')
 	if (o.User?.uuid === me) return tl('routes.pMine')
 	if (o.status === 'open' && o.pause) return o.pause.reason === 'taker_left' ? tl('routes.pPausedAuto') : tl('routes.pPausedOwner')
 	if (o.status !== 'open') return tl('routes.pUnavailable')
-	if (o.only_vip) return tl('routes.pVip')
+	if (o.only_vip && !vip) return tl('routes.pVip')
 	if (o.requirements_met === false) return tl('routes.pReqs')
 	// El detalle de una oferta no trae el historial de su dueño (solo el listado del mercado lo trae): si no
 	// viene, vale el que se comprobó al hacer el plan con el libro. Si viene, se vuelve a mirar
