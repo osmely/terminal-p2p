@@ -61,6 +61,8 @@ export interface Level {
 	vip: boolean
 	gold: boolean
 	vipOnly: boolean
+	// Cuántas veces la tomaron y la soltaron (volvió al libro sin completarse): lo cuenta el libro en vivo
+	reopens?: number
 	requirements: Record<string, number> | null
 	// Si cumples sus requisitos, según QvaPay al leer el libro con tu cuenta (null: no lo dijo)
 	requirementsMet: boolean | null

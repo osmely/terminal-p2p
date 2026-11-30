@@ -391,3 +391,22 @@ test('historial del feed: cada aviso como una fila, con su hora de QvaPay, la de
 	assert.equal(feedRow(ev('p2p.created', { updated_at: undefined }), T + 7, null)!.t, T + 7)
 	assert.equal(feedRow(ev('p2p.created', { coin: 'NADA' }), T, null), null)
 })
+
+test('soltadas: cada vez que una oferta vuelve tras tomarla se cuenta una vez (aunque el aviso llegue dos veces) y sale en el libro', () => {
+	const b = new Book()
+	b.apply(ev('p2p.created', {}), T)
+	assert.equal(b.levels('BANK_CUP', 'ask')[0].reopens, undefined)
+	b.apply(ev('p2p.applied', {}, 5), T)
+	b.apply(ev('p2p.reopened', {}, 9), T)
+	// El mismo aviso por el webhook y por el stream
+	b.apply(ev('p2p.reopened', {}, 9), T)
+	assert.equal(b.levels('BANK_CUP', 'ask')[0].reopens, 1)
+	b.apply(ev('p2p.applied', {}, 20), T)
+	b.apply(ev('p2p.reopened', {}, 30), T)
+	assert.equal(b.levels('BANK_CUP', 'ask')[0].reopens, 2)
+	assert.ok(b.changedTrades.has('r:o1'))
+	// Se olvida a los días, cuando ya no está en el libro
+	b.apply(ev('p2p.cancelled', { status: 'cancelled' }, 40), T)
+	b.pruneTrades(T + 4 * 86_400_000)
+	assert.equal(b.reopens.has('o1'), false)
+})

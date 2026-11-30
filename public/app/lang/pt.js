@@ -339,6 +339,7 @@
 	'app.tipReq': '🔒 Requisitos: {req}',
 	'app.tipBank': 'Cartão do {bank}',
 	'app.tipVipOnly': '👑 Só contas VIP',
+	'app.tipReopens': '↺ Foi tomada e solta {n} vezes: pode ser difícil pagar',
 	'app.tipPromoted': '★ Posição promovida',
 	'app.tipOutlier': '⚠️ Preço fora da curva: provável erro',
 	'app.tipClick': 'Clique para ver e aceitar a oferta',

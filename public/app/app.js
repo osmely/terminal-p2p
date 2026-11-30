@@ -690,10 +690,15 @@ const markOf = (uuid) => {
 	return age < FLASH_MS ? { cls: m.kind === 'gone' ? 'gone' : `flash-${m.kind}`, style: `--fd:-${age}ms;` } : null
 }
 
+// Desde cuántas veces tomada y soltada se marca una oferta (↺): casi siempre hay algún problema para pagarle
+const REOPEN_MARK = 2
+// Tu cuenta es VIP (broker.js lo sabe): las «solo VIP» no se apagan
+const vipMe = () => typeof myVip === 'function' && myVip()
+
 function levelRow(l, side, cum, maxCum) {
 	const color = side === 'ask' ? 'var(--ask-bg)' : 'var(--bid-bg)'
 	const w = maxCum ? Math.max(2, (cum / maxCum) * 100) : 0
-	const flags = [l.promoted ? '★' : '', l.kind === 'flexible' ? '↔' : '', l.requirements ? '🔒' : '', l.vipOnly ? '👑' : '', l.outlier ? '⚠️' : '', l.message ? '💬' : '']
+	const flags = [l.promoted ? '★' : '', l.kind === 'flexible' ? '↔' : '', l.requirements ? '🔒' : '', l.vipOnly ? '👑' : '', l.outlier ? '⚠️' : '', l.message ? '💬' : '', (l.reopens ?? 0) >= REOPEN_MARK ? `↺${l.reopens}` : '']
 		.filter(Boolean)
 		.join('')
 	const bank = l.bank ? `<span class="bank-tag" title="${tl('app.tipBank', { bank: esc(bankName(l.bank)) })}">${esc(bankShort(l.bank))}</span>` : ''
@@ -701,7 +706,7 @@ function levelRow(l, side, cum, maxCum) {
 	const mine = typeof myUsername === 'function' && myUsername() === l.user
 	const medal = rankMedal(l.user)
 	const mark = markOf(l.uuid)
-	return `<div class="lvl ${l.outlier || l.vipOnly ? 'dim' : ''} ${mine ? 'mine' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
+	return `<div class="lvl ${l.outlier || (l.vipOnly && !vipMe()) ? 'dim' : ''} ${mine ? 'mine' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
 		style="${mark?.style ?? ''}background-image:linear-gradient(to left, ${color} ${w}%, transparent ${w}%)">
 		<span class="p">${fmtP(l.price)}</span><span class="u">${fmtU(l.usd)}</span><span class="c">${fmtU(cum)}</span>
 		<span class="who">${mine ? `<b class="you">${tl('app.you')}</b>` : ''}${medal}<em${l.user === '—' ? ' class="anon"' : `${mine ? '' : onlineAttr(l.user)}${!mine && onlineCls(l.user) ? ` class="${onlineCls(l.user).trim()}"` : ''} title="${tl('app.seeProfileOf', { user: esc(l.user) })}"`}>${esc(l.user)}</em>${isPlatform(l.user) ? ` <span class="plat" title="${tl('app.platTitle')}">🏦</span>` : ''} ${l.ops}${bank}${flags ? `<span class="flag">${flags}</span>` : ''}</span></div>`
@@ -745,7 +750,7 @@ function groupRow(g, side, cum, maxCum) {
 	const color = side === 'ask' ? 'var(--ask-bg)' : 'var(--bid-bg)'
 	const w = maxCum ? Math.max(2, (cum / maxCum) * 100) : 0
 	const best = g.members[0]
-	const dim = g.members.every((l) => l.outlier || l.vipOnly)
+	const dim = g.members.every((l) => l.outlier || (l.vipOnly && !vipMe()))
 	const mine = typeof myUsername === 'function' && g.members.some((l) => myUsername() === l.user)
 	const mark = groupMark(g)
 	const n = g.members.length
@@ -1993,6 +1998,7 @@ function tooltip(l, side, sheet = false) {
 			: '',
 		req ? `<div>${tl('app.tipReq', { req: esc(req) })}</div>` : '',
 		l.vipOnly ? `<div>${tl('app.tipVipOnly')}</div>` : '',
+		(l.reopens ?? 0) >= REOPEN_MARK ? `<div style="color:var(--warn)">${tl('app.tipReopens', { n: String(l.reopens) })}</div>` : '',
 		l.bank ? `<div>💳 ${tl('app.tipBank', { bank: esc(bankName(l.bank)) })}</div>` : '',
 		l.message ? `<div class="tip-msg">💬 ${esc(l.message)}</div>` : '',
 		l.promoted ? `<div>${tl('app.tipPromoted')}</div>` : '',

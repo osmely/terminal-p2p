@@ -306,6 +306,7 @@ const anonLevel = (l: Partial<Level>): Level => ({
 	vip: l.vip ?? false,
 	gold: l.gold ?? false,
 	vipOnly: l.vipOnly ?? false,
+	...(l.reopens ? { reopens: l.reopens } : {}),
 	requirements: l.requirements ?? null,
 	requirementsMet: null,
 	createdAt: l.createdAt ?? null,

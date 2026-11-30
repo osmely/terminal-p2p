@@ -7,7 +7,7 @@
 import { COINS } from '../src/terminal/market.ts'
 import type { CompletedRates, P2POffer } from '../src/qvapay/types.ts'
 import { intentOf } from '../src/terminal/stats.ts'
-import { ACT_KEEP, ALARM_MS, feedRow, LAG_KEEP, lagStats, Book, DEEP_EVERY_MS, DEEP_PAGES, DEEP_TAKE, FEED_IDLE_MS, feedSign, FREE_EVERY_MS, HOUR_MS, LIVE_VERSION, exportPage, importPage, liveActive, POLL_MS, QVAPAY, READS_PER_MIN, RESYNC_MS, sideKey, sseEvents, STREAM_MAX_MS, STREAM_STALL_MS, TAKE, TICKS, type Act, type BookRefs, type BookSnapshot, type FeedEvent, type FeedSample, type LiveEnv, type LiveOffer, type LiveState, type Owner, type Side, type Trade } from './livebook.ts'
+import { ACT_KEEP, ALARM_MS, feedRow, LAG_KEEP, lagStats, Book, DEEP_EVERY_MS, DEEP_PAGES, DEEP_TAKE, FEED_IDLE_MS, feedSign, FREE_EVERY_MS, HOUR_MS, LIVE_VERSION, exportPage, importPage, liveActive, POLL_MS, QVAPAY, READS_PER_MIN, RESYNC_MS, sideKey, sseEvents, STREAM_MAX_MS, STREAM_STALL_MS, TAKE, TICKS, TRADES_KEEP_MS, type Act, type BookRefs, type BookSnapshot, type FeedEvent, type FeedSample, type LiveEnv, type LiveOffer, type LiveState, type Owner, type Side, type Trade } from './livebook.ts'
 import { deliverNotice, NOTICE_MAX_AGE_MS, NOTICES_PER_HOUR, offerNotice, offerWatchers, WATCH_TTL_MS, type Notice } from './offeralerts.ts'
 import { alertOther, OtherMarkets, saveOther } from './othermarkets.ts'
 import { addCandle, candlePrice, markCandlesFrom, ownRefs, SLOT_MS } from './candles.ts'
@@ -136,10 +136,26 @@ export class LiveBook {
 			for (const [k, w] of await this.ctx.storage.list<Owner>({ prefix: 'u:' })) this.book.owners.set(k.slice(2), w)
 			for (const [k, f] of await this.ctx.storage.list<{ usd: number; at: number }>({ prefix: 'f:' })) this.book.filled.set(k.slice(2), f)
 			for (const [k, t] of await this.ctx.storage.list<number>({ prefix: 'd:' })) this.book.completed.set(k.slice(2), t)
+			for (const [k, r] of await this.ctx.storage.list<{ n: number; at: number }>({ prefix: 'r:' })) this.book.reopens.set(k.slice(2), r)
 			for (const [k, a] of await this.ctx.storage.list<Act[]>({ prefix: 'a:' })) {
 				this.acts.set(k.slice(2), a)
 				this.takes.set(k.slice(2), a.filter((x) => x.kind === 'taken' || x.kind === 'partial').map((x) => x.t))
 			}
+			// La primera vez (sin nada guardado): las veces que se soltó cada oferta en los últimos días, del historial del feed
+			if (!this.book.reopens.size)
+				try {
+					const rows = (
+						await this.env.DB.prepare("SELECT offer, COUNT(*) AS n, MAX(t) AS at FROM feed_log WHERE event = 'reopened' AND t > ? GROUP BY offer")
+							.bind(Date.now() - TRADES_KEEP_MS)
+							.all<{ offer: string; n: number; at: number }>()
+					).results
+					for (const r of rows) {
+						this.book.reopens.set(r.offer, { n: r.n, at: r.at })
+						this.book.changedTrades.add(`r:${r.offer}`)
+					}
+				} catch (err) {
+					console.error(`libro en vivo, ofertas soltadas: ${(err as Error).message}`)
+				}
 			await this.radar?.load()
 			this.recent = (await this.ctx.storage.get<FeedSample[]>('recent')) ?? []
 			const meta = await this.ctx.storage.get<{ events: number; lastEvent: number | null; synced?: string[] }>('meta')
@@ -423,7 +439,7 @@ export class LiveBook {
 			else dels.push(`o:${id}`)
 		}
 		for (const id of this.book.changedOwners) puts[`u:${id}`] = this.book.owners.get(id)
-		for (const k of this.book.changedTrades) puts[k] = k.startsWith('f:') ? this.book.filled.get(k.slice(2)) : this.book.completed.get(k.slice(2))
+		for (const k of this.book.changedTrades) puts[k] = k.startsWith('f:') ? this.book.filled.get(k.slice(2)) : k.startsWith('r:') ? this.book.reopens.get(k.slice(2)) : this.book.completed.get(k.slice(2))
 		dels.push(...this.book.pruneTrades())
 		for (const coin of this.actsChanged) puts[`a:${coin}`] = this.acts.get(coin)
 		this.actsChanged.clear()

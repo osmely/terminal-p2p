@@ -194,7 +194,7 @@ export const OWNER_KEEP_DAYS = 30
 export const HOUR_MS = 3_600_000
 // La versión del código del libro en vivo: la dicen el panel y /data/book (tras desplegar, el objeto puede seguir un rato
 // con el código anterior)
-export const LIVE_VERSION = 44
+export const LIVE_VERSION = 45
 
 export interface Applied {
 	coin: string
@@ -251,6 +251,9 @@ export class Book {
 	// llega por el webhook y por el stream, y una parte puede volver después de cerrada. Y las fijas ya contadas
 	filled = new Map<string, { usd: number; at: number }>()
 	completed = new Map<string, number>()
+	// Cuántas veces volvió cada oferta al libro tras tomarla alguien (p2p.reopened: quien la tomó no pagó o la soltó) y
+	// cuándo fue la última (el mismo aviso llega por el webhook y por el stream: se cuenta una vez)
+	reopens = new Map<string, { n: number; at: number }>()
 	changedTrades = new Set<string>()
 	private prunedAt = 0
 	// Las que no salieron en la última lectura del lado entero (ver sweep)
@@ -292,6 +295,13 @@ export class Book {
 			d.status === 'open' &&
 			usd > 0
 		if (put) {
+			if (e.event === 'p2p.reopened') {
+				const r = this.reopens.get(d.uuid)
+				if (!r || at > r.at) {
+					this.reopens.set(d.uuid, { n: (r?.n ?? 0) + 1, at })
+					this.changedTrades.add(`r:${d.uuid}`)
+				}
+			}
 			const o: LiveOffer = {
 				uuid: d.uuid,
 				coin: d.coin,
@@ -375,6 +385,7 @@ export class Book {
 		const out: string[] = []
 		for (const [id, f] of this.filled) if (now - f.at > TRADES_KEEP_MS) this.filled.delete(id), out.push(`f:${id}`)
 		for (const [id, t] of this.completed) if (now - t > TRADES_KEEP_MS) this.completed.delete(id), out.push(`d:${id}`)
+		for (const [id, r] of this.reopens) if (now - r.at > TRADES_KEEP_MS && !this.offers.has(id)) this.reopens.delete(id), out.push(`r:${id}`)
 		// Los dueños que no se ven hace OWNER_KEEP_DAYS y no tienen ofertas en el libro. Los guardados antes de apuntar el
 		// día cuentan desde hoy
 		const today = new Date(now).toISOString().slice(0, 10)
@@ -555,7 +566,8 @@ export class Book {
 			null,
 		)
 		// El precio exacto (sin pasar por receive/amount redondeados) y quién es su dueño, si se sabe
-		return { ...level, price: o.price, user: w?.username ?? '—', image: w?.image ?? null, ops: w?.ops ?? 0, rating: w?.rating ?? null, kyc: w?.kyc ?? false, vip: w?.vip ?? o.ownerVip, gold: w?.gold ?? false }
+		const reopens = this.reopens.get(o.uuid)?.n
+		return { ...level, price: o.price, user: w?.username ?? '—', image: w?.image ?? null, ops: w?.ops ?? 0, rating: w?.rating ?? null, kyc: w?.kyc ?? false, vip: w?.vip ?? o.ownerVip, gold: w?.gold ?? false, ...(reopens ? { reopens } : {}) }
 	}
 
 	// La actividad con el usuario de cada anunciante tal como se sabe ahora
