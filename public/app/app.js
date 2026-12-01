@@ -71,6 +71,8 @@ const state = {
 	informal: null,
 	ranking: null,
 	actScope: store.get('actScope', 'coin') === 'all' ? 'all' : 'coin',
+	// Actividad de un usuario (vacío: de todos). No se guarda: al volver se ve todo
+	actUser: '',
 	rank: { crit: store.get('rankCrit', 'liquidity'), scope: store.get('rankScope', 'all'), side: store.get('rankSide', '') },
 }
 
@@ -953,15 +955,42 @@ const ACT = {
 	gone: ['out', ...actText('gone')],
 }
 const ACT_OUT = new Set(['gone', 'taken', 'partial', 'cancelled', 'paused', 'autopaused'])
+// Lo que se va viendo de la actividad mientras la página está abierta (el libro solo trae lo último): así el filtro por
+// usuario encuentra más atrás. Por mercado (o «all»), lo más nuevo primero
+const ACT_KEEP = 400
+const actHist = new Map()
+const actId = (a) => `${a.coin ?? ''}:${a.t}:${a.kind}:${a.user}:${a.price}:${a.usd}`
+function actMerge(scope, list) {
+	const old = actHist.get(scope) ?? []
+	const seen = new Set(old.map(actId))
+	const fresh = (list ?? []).filter((a) => !seen.has(actId(a)))
+	const all = fresh.length ? [...fresh, ...old].sort((a, b) => b.t - a.t).slice(0, ACT_KEEP) : old
+	actHist.set(scope, all)
+	return all
+}
+// Filtro por usuario: lo que se escribe (sin la @) dentro de su nombre, sin mirar mayúsculas
+const actMatch = (a) => !state.actUser || (!!a.user && a.user !== '—' && a.user.toLowerCase().includes(state.actUser))
+// Los nombres que salen en la actividad, para elegirlos en el filtro (solo se toca la lista si cambió)
+function actUsers(list) {
+	const names = [...new Set((list ?? []).map((a) => a.user).filter((u) => u && u !== '—'))].sort((a, b) => a.localeCompare(b))
+	const key = names.join('|')
+	const dl = $('actUsers')
+	if (dl.dataset.key === key) return
+	dl.dataset.key = key
+	dl.innerHTML = names.map((u) => `<option value="${esc(u)}"></option>`).join('')
+}
+const actEmpty = () => `<li><span></span><span class="muted">${state.actUser ? tl('app.actNoUser', { u: esc(state.actUser) }) : tl('app.actWaiting')}</span><span></span></li>`
 // «Todos los mercados»: la manda el servidor del libro en vivo (solo con la cuenta conectada)
 function renderActivityAll() {
 	const live = window.TPApi?.live?.state?.().connected
-	const items = live ? window.TPActAll : null
-	const key = `all|${live}|${(items ?? []).map((a) => `${a.coin}:${a.t}:${a.kind}:${a.user}:${a.price}:${a.usd}`).join('|')}`
+	const hist = live ? actMerge('all', window.TPActAll) : []
+	actUsers(hist)
+	const items = live ? hist.filter(actMatch).slice(0, state.actUser ? ACT_KEEP : 40) : null
+	const key = `all|${live}|${state.actUser}|${(items ?? []).map((a) => `${a.coin}:${a.t}:${a.kind}:${a.user}:${a.price}:${a.usd}`).join('|')}`
 	if ($('activity').dataset.key === key) return
 	$('activity').dataset.key = key
 	if (!live) return ($('activity').innerHTML = `<li><span></span><span class="muted">${tl('app.actAllConnect')}</span><span></span></li>`)
-	if (!items?.length) return ($('activity').innerHTML = `<li><span></span><span class="muted">${tl('app.actWaiting')}</span><span></span></li>`)
+	if (!items?.length) return ($('activity').innerHTML = actEmpty())
 	$('activity').innerHTML = items.map((a) => actRow(a, a.coin)).join('')
 }
 
@@ -978,16 +1007,19 @@ function actRow(a, coin) {
 
 function renderActivity(b) {
 	if (state.actScope === 'all') return renderActivityAll()
-	const items = b.activity.slice(0, 40)
+	// Sin el feed (comparando lecturas) cada lectura trae su propia lista: no se junta
+	const hist = b.activitySource === 'feed' ? actMerge(state.coin, b.activity) : b.activity
+	actUsers(hist)
+	const items = hist.filter(actMatch).slice(0, state.actUser ? ACT_KEEP : 40)
 	// Solo se repinta si cambió algo: repintar con cada lectura del libro haría perder el clic en un nombre
-	const key = `${b.activitySource}|${items.map((a) => `${a.t}:${a.kind}:${a.user}:${a.price}:${a.usd}`).join('|')}`
+	const key = `${b.activitySource}|${state.actUser}|${items.map((a) => `${a.t}:${a.kind}:${a.user}:${a.price}:${a.usd}`).join('|')}`
 	if ($('activity').dataset.key === key) return
 	$('activity').dataset.key = key
 	// Sin el feed de QvaPay, lo que sale del libro no se sabe si se tomó o se retiró: se avisa
 	const note = b.activitySource === 'feed' ? '' : `<li class="act-note">${tl('app.actNoteDiff')}</li>`
 	$('activity').innerHTML = items.length
 		? note + items.map((a) => actRow(a)).join('')
-		: `<li><span></span><span class="muted">${tl('app.actWaiting')}</span><span></span></li>`
+		: actEmpty()
 }
 
 // ── Gráficos ──────────────────────────────────────────────────────────
@@ -2116,6 +2148,11 @@ function bind() {
 		if (state.book) renderActivity(state.book)
 	})
 	window.addEventListener('tp:actall', () => state.actScope === 'all' && renderActivityAll())
+	$('actUser').addEventListener('input', (e) => {
+		state.actUser = e.target.value.trim().replace(/^@/, '').toLowerCase()
+		if (state.actScope === 'all') renderActivityAll()
+		else if (state.book) renderActivity(state.book)
+	})
 	$('rankScope').addEventListener('change', (e) => {
 		state.rank.scope = e.target.value
 		store.set('rankScope', state.rank.scope)

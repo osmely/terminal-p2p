@@ -1375,7 +1375,9 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 
 /* Actividad: este mercado o todos */
 .act-scope { padding: 8px 12px 4px; }
-.feed .act-mkt { font-weight: 600; color: var(--text-2); }
+.act-user { flex: 1; min-width: 0; max-width: 220px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); font-size: 12px; color: var(--text); }
+.act-user::placeholder { color: var(--muted); }
+.act-user:focus { outline: none; border-color: var(--accent); }.feed .act-mkt { font-weight: 600; color: var(--text-2); }
 
 /* Completadas: el historial entero, el resumen de cada mes y el CSV */
 .hist-status { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
