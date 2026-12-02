@@ -980,10 +980,22 @@ function actUsers(list) {
 	dl.innerHTML = names.map((u) => `<option value="${esc(u)}"></option>`).join('')
 }
 const actEmpty = () => `<li><span></span><span class="muted">${state.actUser ? tl('app.actNoUser', { u: esc(state.actUser) }) : tl('app.actWaiting')}</span><span></span></li>`
+// «Todos los mercados» junta lo que manda el servidor (solo lo último de todos) con lo visto en cada mercado, y lo
+// que llega de todos se apunta también en su mercado: así uno y otro filtro enseñan lo mismo de cada mercado
+function actAll() {
+	const fresh = window.TPActAll ?? []
+	const byCoin = new Map()
+	for (const { coin, ...a } of fresh) if (coin) byCoin.set(coin, [...(byCoin.get(coin) ?? []), a])
+	for (const [coin, list] of byCoin) actMerge(coin, list)
+	const all = actMerge('all', fresh)
+	const seen = new Set(all.map(actId))
+	const more = [...actHist].filter(([k]) => k !== 'all').flatMap(([coin, list]) => list.map((a) => ({ ...a, coin }))).filter((a) => !seen.has(actId(a)))
+	return more.length ? [...all, ...more].sort((a, b) => b.t - a.t).slice(0, ACT_KEEP) : all
+}
 // «Todos los mercados»: la manda el servidor del libro en vivo (solo con la cuenta conectada)
 function renderActivityAll() {
 	const live = window.TPApi?.live?.state?.().connected
-	const hist = live ? actMerge('all', window.TPActAll) : []
+	const hist = live ? actAll() : []
 	actUsers(hist)
 	const items = live ? hist.filter(actMatch).slice(0, state.actUser ? ACT_KEEP : 40) : null
 	const key = `all|${live}|${state.actUser}|${(items ?? []).map((a) => `${a.coin}:${a.t}:${a.kind}:${a.user}:${a.price}:${a.usd}`).join('|')}`
