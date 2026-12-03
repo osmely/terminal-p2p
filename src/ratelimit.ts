@@ -36,6 +36,9 @@ class Bucket {
 	// En serie, por orden de llegada; las urgentes (una toma del radar y lo que la sigue) pasan delante de las de fondo
 	private queue: Job[] = []
 	private busy = false
+	private wake: (() => void) | null = null
+	// Cuándo pasó la última urgente: justo después suele venir otra (la oferta y luego su chat)
+	private lastUrgent = -Infinity
 	private readonly spec: BucketSpec
 	private readonly now: () => number
 
@@ -50,6 +53,11 @@ class Bucket {
 			const at = urgent ? this.queue.findIndex((j) => !j.urgent) : -1
 			if (at < 0) this.queue.push(job)
 			else this.queue.splice(at, 0, job)
+			// Si la cola dormía esperando turno para una de fondo, la urgente la despierta: tiene su hueco reservado
+			if (urgent) {
+				this.lastUrgent = this.now()
+				this.wake?.()
+			}
 			void this.pump()
 		})
 	}
@@ -85,12 +93,22 @@ class Bucket {
 		}
 	}
 
+	// Las de fondo dejan siempre un hueco libre (si el cupo es de más de una): lo que el usuario abre o toca
+	// (urgente) no espera a que se vacíe una ventana llena por el historial o las operaciones
 	private async waitTurn() {
 		for (;;) {
 			const t = this.now()
 			this.stamps = this.stamps.filter((s) => t - s < this.spec.windowMs)
-			if (this.stamps.length < this.spec.max) return
-			await sleep(this.spec.windowMs - (t - this.stamps[0]) + 5)
+			const urgent = this.queue[0]?.urgent ?? false
+			// Mientras el usuario está tocando (una urgente hace poco), las de fondo ceden un hueco más
+			const busyUser = t - this.lastUrgent < 2 * this.spec.windowMs
+			const room = urgent || this.spec.max < 2 ? this.spec.max : Math.max(1, this.spec.max - (busyUser ? 2 : 1))
+			if (this.stamps.length < room) return
+			const ms = this.spec.windowMs - (t - this.stamps[this.stamps.length - room]) + 5
+			await new Promise<void>((r) => {
+				const timer = setTimeout(() => ((this.wake = null), r()), ms)
+				this.wake = () => (clearTimeout(timer), (this.wake = null), r())
+			})
 		}
 	}
 }

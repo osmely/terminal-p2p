@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RateLimiter } from '../src/ratelimit.ts'
 
-test('no pasa de max llamadas por ventana y respeta el orden', async () => {
-	const limiter = new RateLimiter({ k: { max: 2, windowMs: 200 } })
+test('no pasa de max llamadas por ventana y respeta el orden (las de fondo dejan un hueco libre)', async () => {
+	const limiter = new RateLimiter({ k: { max: 3, windowMs: 200 } })
 	const t0 = Date.now()
 	const done: [number, number][] = []
 	await Promise.all([0, 1, 2, 3].map((i) => limiter.run('k', async () => void done.push([i, Date.now() - t0]))))
@@ -13,6 +13,15 @@ test('no pasa de max llamadas por ventana y respeta el orden', async () => {
 	)
 	assert.ok(done[1][1] < 100, 'las dos primeras salen de inmediato')
 	assert.ok(done[2][1] >= 195, `la tercera espera la ventana (${done[2][1]} ms)`)
+})
+
+test('el hueco reservado: una urgente sale al momento aunque las de fondo llenen la cola', async () => {
+	const limiter = new RateLimiter({ k: { max: 3, windowMs: 300 } })
+	for (let i = 0; i < 6; i++) void limiter.run('k', async () => {})
+	await new Promise((r) => setTimeout(r, 30))
+	const t0 = Date.now()
+	await limiter.run('k', async () => {}, true)
+	assert.ok(Date.now() - t0 < 60, `la urgente no espera la ventana (${Date.now() - t0} ms)`)
 })
 
 test('un fallo no bloquea la cola', async () => {
