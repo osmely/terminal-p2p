@@ -196,14 +196,14 @@ test('Comprar ya: compras empezadas y completadas, aparte de Vender ya', () => {
 	assert.deepEqual([s.buys, s.buysCompleted, s.buyVolume, s.swaps], [2, 1, 25, 1])
 })
 
-test('comisión del P2P: 0,25 % de lo que recibe quien compra (GOLD no paga), y aviso si QvaPay cobra otra cosa', () => {
-	assert.deepEqual([p2pFee(100), netUsd(100), p2pFee(100, true), netUsd(100, true)], [0.25, 99.75, 0, 100])
-	assert.deepEqual([p2pFee(48), netUsd(48)], [0.12, 47.88])
+test('comisión del P2P: 0,2 % de lo que recibe quien compra (GOLD no paga), y aviso si QvaPay cobra otra cosa', () => {
+	assert.deepEqual([p2pFee(100), netUsd(100), p2pFee(100, true), netUsd(100, true)], [0.2, 99.8, 0, 100])
+	assert.deepEqual([p2pFee(48), netUsd(48)], [0.1, 47.9])
 	// Lo que devuelve QvaPay al liberar
-	assert.equal(feeMismatch({ gross_amount: 48, fee: 0.12, amount: 47.88 }), null)
+	assert.equal(feeMismatch({ gross_amount: 48, fee: 0.1, amount: 47.9 }), null)
 	assert.equal(feeMismatch({ gross_amount: 48, fee: 0 }), null) // cuenta GOLD
 	assert.equal(feeMismatch({ gross_amount: 0, fee: 1 }), null)
-	assert.match(feeMismatch({ gross_amount: 100, fee: 0.5, amount: 99.5 })!, /cobró 0.5 de 100 USD \(0.500 %\), mostramos 0.25/)
+	assert.match(feeMismatch({ gross_amount: 100, fee: 0.5, amount: 99.5 })!, /cobró 0.5 de 100 USD \(0.500 %\), mostramos 0.2/)
 })
 
 test('cifras públicas: totales desde la primera acción, las últimas 24 h y el volumen por día (sin errores ni detalle)', () => {

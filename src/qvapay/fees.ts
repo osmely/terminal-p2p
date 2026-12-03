@@ -1,7 +1,7 @@
 // Comisión de QvaPay al liberar una operación P2P: se descuenta de los USD que recibe quien compra, y las
 // cuentas GOLD no la pagan. QvaPay no la publica por API (solo en la documentación de «Confirmar recepción»):
 // si un día cobra otra cosa, el relé lo avisa en los registros (worker/metrics.ts, feeMismatch)
-export const P2P_FEE = 0.0025
+export const P2P_FEE = 0.002
 
 const cents = (n: number) => Math.round(n * 100) / 100
 

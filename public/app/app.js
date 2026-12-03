@@ -841,7 +841,7 @@ function renderInsight(b, asks, bids) {
 	// puedes tomar, cuántos USD encajan y cuánto te queda
 	const pro = window.TPPro
 	if (ask && bid && bid.price > ask.price && !window.TPProCross) {
-		const net = bid.price / ask.price - 1 - 0.0025
+		const net = bid.price / ask.price - 1 - 0.002
 		const legs = tl('app.crossLegs', { ask: fmtP(ask.price), askUser: peerLink(ask.user), askOps: String(ask.ops), bid: fmtP(bid.price), bidUser: peerLink(bid.user), bidOps: String(bid.ops) })
 		const more = pro?.enabled ? ` ${tl('app.crossPro')}` : ''
 		out.push(
