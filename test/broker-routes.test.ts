@@ -71,6 +71,10 @@ test('mis operaciones: acciones según el lado y liberación protegida', async (
 	assert.equal(early.status, 400)
 	assert.match(early.body.error, /no en pagado/)
 
+	// Quien recibe el dinero sí puede liberar en "esperando pago" (el comprador no marcó «Pagué», pero el dinero llegó)
+	fake.offers.b9 = { uuid: 'b9', type: 'buy', coin: 'BANK_CUP', amount: '12', receive: '12000', status: 'processing', User: { uuid: 's1', username: 'otro' }, Peer: { uuid: 'me', username: 'yo' } }
+	assert.equal((await post('/trade/action', { offer: 'b9', action: 'release' })).status, 200)
+
 	// Pagar exige referencia
 	assert.equal((await post('/trade/action', { offer: 'a1', action: 'paid' })).status, 400)
 	assert.equal((await post('/trade/action', { offer: 'a1', action: 'paid', txId: 'REF-9' })).status, 200)
@@ -79,7 +83,7 @@ test('mis operaciones: acciones según el lado y liberación protegida', async (
 	const ok = await post('/trade/action', { offer: 'b1', action: 'release' })
 	assert.equal(ok.status, 200)
 	assert.match(ok.body.message, /Liberado/)
-	assert.deepEqual(fake.calls, ['paid:a1:REF-9', 'received:b1'])
+	assert.deepEqual(fake.calls, ['received:b9', 'paid:a1:REF-9', 'received:b1'])
 })
 
 test('tu oferta por rango ya completada: el detalle trae sus partes para calificar cada una', async () => {

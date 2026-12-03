@@ -937,14 +937,20 @@ export class Broker {
 				const key = `${acc.me.uuid}:${offer}:${order ?? ''}`
 				const already = json(200, { ok: true, message: tl('routes.alreadyReleased') })
 				if (Date.now() - (this.released.get(key) ?? 0) < RELEASE_GRACE_MS) return already
-				// Estado fresco: solo se libera lo que está en "pagado"
+				// Estado fresco: se libera lo que está en "pagado" y también lo que espera el pago (el dinero puede llegar sin
+				// que el comprador marque «Pagué»; quien recibe decide, como en la web de QvaPay)
 				const fresh = async () => {
 					const o = await c.getOffer(offer)
 					return { o, status: order ? o.Orders?.find((x) => x.uuid === order)?.status : o.status }
 				}
 				const { o, status } = await fresh()
 				if (status === 'completed') return already
-				if (status !== 'paid') return json(400, { error: tl('routes.notPaidStatus', { status: status ?? tl('routes.unknownStatus') }) })
+				// En "esperando el pago" solo puede liberar quien recibe el dinero (en una venta, quien la publicó; en una compra,
+				// quien la tomó), nunca quien tiene que pagar
+				const order1 = order ? o.Orders?.find((x) => x.uuid === order) : undefined
+				const receiver = o.type === 'sell' ? o.User?.uuid : order ? order1?.Taker?.uuid : o.Peer?.uuid
+				const early = status === 'processing' && receiver === acc.me.uuid
+				if (status !== 'paid' && !early) return json(400, { error: tl('routes.notPaidStatus', { status: status ?? tl('routes.unknownStatus') }) })
 				const usd = num((order ? o.Orders?.find((x) => x.uuid === order)?.amount : undefined) ?? o.amount)
 				let r: Awaited<ReturnType<typeof c.markReceived>>
 				try {

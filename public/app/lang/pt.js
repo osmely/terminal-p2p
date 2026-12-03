@@ -485,6 +485,7 @@
 	'broker.paidAskBody': '{who} será avisado de que você pagou, com a referência <b class="mono">{ref}</b>. Marque só depois de transferir: ele vai conferir o dinheiro no banco antes de liberar os QUSD.',
 	'broker.paidYes': 'Sim, já paguei',
 	'broker.releaseAsk': 'Liberar {usd} QUSD?',
+	'broker.releaseNotPaid': '{who} ainda não marcou que pagou.',
 	'broker.releaseAskBody': 'É irreversível: os QUSD vão para {who}. Faça isso só se você viu os <b>{amount}</b> na sua conta; um comprovante ou uma captura não bastam.',
 	'broker.release': 'Liberar',
 	'broker.disputeAsk': 'Abrir uma disputa?',

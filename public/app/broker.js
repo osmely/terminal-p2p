@@ -816,9 +816,17 @@ function renderDetail(t) {
 			${t.parts ? '' : '<div id="proofs" class="proofs"></div>'}
 			<label class="field"><span id="txRefLbl">${tl('broker.stepRef')}</span><input class="input" id="txRef" placeholder="${tl('broker.txRefPh')}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
 			<div class="row-btns"><button class="btn danger" data-act="cancel">${tl('common.cancel')}</button><button class="btn primary" data-act="paid" disabled title="${tl('broker.txRefFirst')}">${tl('broker.iPaid')}</button></div></div>`
+	else if ((status === 'processing' || status === 'paid') && !payer && Date.now() - (bk.released.get(`${d.offer}:${d.order ?? ''}`) ?? 0) < 5 * 60_000)
+		action = `<p>${tl('broker.releasedWait')}</p>`
+	// Esperando el pago: si el dinero ya llegó y el comprador no marcó «Pagué», quien lo recibe puede liberar igual
 	else if (status === 'processing')
 		action = `<p>${tl('broker.waitingPay', { user: esc(t.counterparty), amount: `${fmtM(t.coinAmount)} ${unit}` })}</p>${clock ? `<p class="hint">${tl('broker.payDeadlineIn')} ${clock}</p>` : ''}
-			${needSendDetails ? `<p class="notice">${tl('broker.sendDetails')}</p>` : ''}`
+			${needSendDetails ? `<p class="notice">${tl('broker.sendDetails')}</p>` : ''}${
+				payer
+					? ''
+					: `<div class="stack"><label class="check"><input type="checkbox" id="seenMoney" /> ${tl('broker.seenMoney')}</label>
+			<div class="row-btns"><button class="btn buy" data-act="release" disabled>${tl('broker.releaseUsd', { usd: fmtM(t.usd) })}</button></div></div>`
+			}`
 	else if (status === 'paid' && !payer && Date.now() - (bk.released.get(`${d.offer}:${d.order ?? ''}`) ?? 0) < 5 * 60_000)
 		action = `<p>${tl('broker.releasedWait')}</p>`
 	else if (status === 'paid' && !payer)
@@ -958,7 +966,7 @@ function bindDetail(t) {
 			if (a === 'release') {
 				const ok = await askConfirm(
 					tl('broker.releaseAsk', { usd: fmtM(t.usd) }),
-					`<p class="muted">${tl('broker.releaseAskBody', { who, amount: `${fmtM(t.coinAmount)} ${unit}` })}</p>`,
+					`${t.status === 'processing' ? `<p class="notice warn">${tl('broker.releaseNotPaid', { who })}</p>` : ''}<p class="muted">${tl('broker.releaseAskBody', { who, amount: `${fmtM(t.coinAmount)} ${unit}` })}</p>`,
 					tl('broker.release'),
 					'buy',
 				)
