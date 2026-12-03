@@ -1026,6 +1026,12 @@ a.icon-btn { text-decoration: none; }
 .radar-rule { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
 .radar-rule .hint { margin: 3px 0 0; }
 .radar-rule .row-btns { flex: none; gap: 12px; }
+.radar-rule-body { flex: 1; min-width: 0; }
+/* Pausar o reanudar la regla: botón redondo; verde con pausa = buscando, gris con play = en pausa */
+.rule-pp { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-strong); background: var(--surface); color: var(--muted); cursor: pointer; padding: 0; }
+.rule-pp.on { background: var(--bid-bg); border-color: var(--bid); color: var(--bid); }
+.radar-rule.paused .radar-rule-body { opacity: 0.5; }
+.rule-pp:disabled { opacity: 0.35; cursor: not-allowed; }
 .radar-limits { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--warn-bg); }
 .radar-limits .hint { margin: 0; }
 .radar-found { list-style: none; margin: 6px 0 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
@@ -1039,7 +1045,8 @@ a.icon-btn { text-decoration: none; }
 .radar-found .rf-meta { grid-area: meta; display: flex; align-items: center; gap: 8px; }
 .radar-found li > .link { grid-area: btn; justify-self: end; }
 @media (max-width: 520px) {
-	.radar-rule { flex-direction: column; }
+	.radar-rule { flex-wrap: wrap; }
+	.radar-rule .row-btns { width: 100%; padding-left: 42px; }
 }
 
 /* En el móvil la barra no da para más: solo la estrella (dorada si eres Pro) */
