@@ -160,9 +160,10 @@ export class QvaPayClient {
 		return res.p2p
 	}
 
-	async getChat(uuid: string, order?: string) {
+	async getChat(uuid: string, order?: string, urgent = false) {
 		const res = await this.request<{ chat: ChatMessage[] }>('GET', `/p2p/${uuid}/chat`, {
 			bucket: 'general',
+			urgent,
 			query: { order },
 		})
 		// QvaPay los devuelve del más nuevo al más antiguo: se ordenan cronológicamente para que

@@ -387,10 +387,10 @@ export class Broker {
 	private async trade({ url }: Ctx, acc: Account) {
 		const offer = url.searchParams.get('offer') ?? ''
 		const order = url.searchParams.get('order') || undefined
-		const o = await acc.client.getOffer(offer)
+		const o = await acc.client.getOffer(offer, true)
 		const ord = order ? o.Orders?.find((x) => x.uuid === order) : undefined
 		// ?chat=0: el terminal ya tiene el chat al día por el flujo al instante y solo quiere el estado; chat va null
-		const chat = url.searchParams.get('chat') === '0' ? null : await acc.client.getChat(offer, order).catch(() => [])
+		const chat = url.searchParams.get('chat') === '0' ? null : await acc.client.getChat(offer, order, true).catch(() => [])
 		const isOwner = o.User?.uuid === acc.me.uuid
 		// Solo tu calificación: la que te dieron no se muestra, porque las notas se pueden
 		// cambiar durante 72 h y verla invitaría a la represalia
@@ -481,8 +481,10 @@ export class Broker {
 		return json(200, portfolioView(res?.data ?? {}, page))
 	}
 
+	// Lo que el usuario abre o toca va urgente: pasa delante de la carga de fondo (historial, operaciones),
+	// que comparte el cupo general de QvaPay (3 cada 5 s) y con muchas ofertas por rango hacía esperar decenas de segundos
 	private async offer({ url }: Ctx, acc: Account) {
-		const o = await acc.client.getOffer(url.searchParams.get('offer') ?? '')
+		const o = await acc.client.getOffer(url.searchParams.get('offer') ?? '', true)
 		return json(200, offerView(o, acc.me.uuid))
 	}
 
@@ -679,7 +681,7 @@ export class Broker {
 
 	private async editOffer({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		const o = await acc.client.getOffer(String(b.offer ?? ''))
+		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
 		if (o.User?.uuid !== acc.me.uuid) return json(403, { error: tl('routes.onlyOwnEdit') })
 		if (o.status !== 'open') return json(400, { error: tl('routes.editOnlyOpen') })
 		const flexible = o.offer_kind === 'flexible'
@@ -718,7 +720,7 @@ export class Broker {
 	private async applyOffer({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
 		// Estado fresco antes de comprometer nada
-		const o = await acc.client.getOffer(String(b.offer ?? ''))
+		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.status === 'open' && o.pause) return json(409, { error: pausedError(o.pause) })
 		if (o.status !== 'open') return json(409, { error: tl('routes.offerGone') })
@@ -866,7 +868,7 @@ export class Broker {
 	// subió del que viste. Lo demás es una compra normal: el vendedor te da sus datos y le pagas desde «Mis operaciones»
 	private async swapBuy({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		const o = await acc.client.getOffer(String(b.offer ?? ''))
+		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.type !== 'sell') return json(400, { error: tl('routes.buyOnlySell') })
 		if (o.only_vip && acc.me.vip !== true) return json(400, { error: tl('routes.vipOnly') })
@@ -887,7 +889,7 @@ export class Broker {
 	// fresco que sigue abierta, que no es solo para VIP y que el precio no bajó del que viste
 	private async swap({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		const o = await acc.client.getOffer(String(b.offer ?? ''))
+		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.type !== 'buy') return json(400, { error: tl('routes.sellOnlyBuy') })
 		if (o.only_vip && acc.me.vip !== true) return json(400, { error: tl('routes.vipOnly') })
