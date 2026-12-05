@@ -1,5 +1,5 @@
 import { logger } from '../log.ts'
-import { QVAPAY_BUCKETS, RateLimiter, type BucketName } from '../ratelimit.ts'
+import { QVAPAY_BUCKETS, RateLimiter, type BucketName, type Priority } from '../ratelimit.ts'
 import type {
 	Attachment,
 	AttachmentLimits,
@@ -50,7 +50,7 @@ interface RequestOpts {
 	// (cabecera X-TP-Meta: el relé no la reenvía a QvaPay)
 	meta?: OpMeta
 	// Pasa delante de las lecturas de fondo en su bucket (una toma del radar y lo que la sigue)
-	urgent?: boolean
+	urgent?: Priority
 	// Cuánto se espera la respuesta (REQUEST_TIMEOUT_MS si no se dice)
 	timeoutMs?: number
 }
@@ -160,7 +160,7 @@ export class QvaPayClient {
 		return res.p2p
 	}
 
-	async getChat(uuid: string, order?: string, urgent = false) {
+	async getChat(uuid: string, order?: string, urgent: Priority = false) {
 		const res = await this.request<{ chat: ChatMessage[] }>('GET', `/p2p/${uuid}/chat`, {
 			bucket: 'general',
 			urgent,
@@ -329,12 +329,12 @@ export class QvaPayClient {
 	}
 
 	// Imagen al chat (JPG, PNG o GIF; QvaPay la reduce a 1000×1000 como mucho), con un texto opcional
-	async sendChatImage(uuid: string, file: Blob, name: string, message?: string, order?: string) {
+	async sendChatImage(uuid: string, file: Blob, name: string, message?: string, order?: string, urgent: Priority = false) {
 		if (this.dryRun) return void log.info(`[DRY] POST /p2p/${uuid}/chat (imagen)${order ? `?order=${order}` : ''}`)
 		const form = new FormData()
 		form.append('file', file, name)
 		if (message) form.append('message', message)
-		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'general', query: { order }, form, write: true, timeoutMs: CHAT_IMAGE_TIMEOUT_MS })
+		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'general', query: { order }, form, write: true, urgent, timeoutMs: CHAT_IMAGE_TIMEOUT_MS })
 	}
 
 	// Comprobante del pago (JPG, PNG, WEBP o PDF, hasta 4 MB). Solo quien paga; no se puede borrar ni reemplazar
@@ -348,7 +348,7 @@ export class QvaPayClient {
 		return this.request<{ attachment?: Attachment }>('POST', `/p2p/${uuid}/attachments`, { bucket: 'general', query: { order }, form, write: true, timeoutMs: PROOF_TIMEOUT_MS })
 	}
 
-	async sendChat(uuid: string, message: string, order?: string, urgent = false) {
+	async sendChat(uuid: string, message: string, order?: string, urgent: Priority = false) {
 		if (this.dryRun) return void log.info(`[DRY] POST /p2p/${uuid}/chat${order ? `?order=${order}` : ''}`)
 		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'general', query: { order }, body: { message }, write: true, urgent })
 	}

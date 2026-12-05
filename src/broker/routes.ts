@@ -387,10 +387,13 @@ export class Broker {
 	private async trade({ url }: Ctx, acc: Account) {
 		const offer = url.searchParams.get('offer') ?? ''
 		const order = url.searchParams.get('order') || undefined
-		const o = await acc.client.getOffer(offer, true)
-		const ord = order ? o.Orders?.find((x) => x.uuid === order) : undefined
+		// A la vez: el chat (prioridad 2) sale primero y el detalle (1) justo detrás, sin esperar uno al otro.
 		// ?chat=0: el terminal ya tiene el chat al día por el flujo al instante y solo quiere el estado; chat va null
-		const chat = url.searchParams.get('chat') === '0' ? null : await acc.client.getChat(offer, order, true).catch(() => [])
+		const [o, chat] = await Promise.all([
+			acc.client.getOffer(offer, true),
+			url.searchParams.get('chat') === '0' ? null : acc.client.getChat(offer, order, 2).catch(() => []),
+		])
+		const ord = order ? o.Orders?.find((x) => x.uuid === order) : undefined
 		const isOwner = o.User?.uuid === acc.me.uuid
 		// Solo tu calificación: la que te dieron no se muestra, porque las notas se pueden
 		// cambiar durante 72 h y verla invitaría a la represalia
@@ -757,7 +760,7 @@ export class Broker {
 		if (file.size > CHAT_IMAGE_MAX) return json(413, { error: tl('routes.imageTooBig') })
 		const ext = file.type === 'image/png' ? 'png' : file.type === 'image/gif' ? 'gif' : 'jpg'
 		try {
-			await acc.client.sendChatImage(offer, file, `imagen.${ext}`, message || undefined, order)
+			await acc.client.sendChatImage(offer, file, `imagen.${ext}`, message || undefined, order, 2)
 		} catch (err) {
 			// Sin respuesta (se cortó la conexión o pasó el minuto): la imagen pudo llegar igual, y mandarla otra vez la repetiría
 			if (err instanceof QvaPayError) throw err
@@ -985,7 +988,8 @@ export class Broker {
 			case 'chat': {
 				const text = String(b.message ?? '').trim()
 				if (!text) return json(400, { error: tl('routes.emptyMessage') })
-				await c.sendChat(offer, text.slice(0, 599), order)
+				// Lo escribe el usuario: pasa delante de las consultas de fondo (si no, el mensaje esperaba varios segundos en la cola)
+				await c.sendChat(offer, text.slice(0, 599), order, 2)
 				return json(200, { ok: true })
 			}
 			case 'rate': {

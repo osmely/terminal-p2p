@@ -26,8 +26,12 @@ export type BucketName = keyof typeof QVAPAY_BUCKETS
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+// Prioridad: 0 de fondo, 1 lo que el usuario abre (detalle de oferta), 2 el chat (leer y enviar)
+export type Priority = boolean | 0 | 1 | 2
+const level = (p: Priority) => (p === true ? 1 : p === false ? 0 : p)
+
 interface Job {
-	urgent: boolean
+	prio: number
 	go: () => Promise<unknown>
 }
 
@@ -47,10 +51,13 @@ class Bucket {
 		this.now = now
 	}
 
-	run<T>(fn: () => Promise<T>, urgent = false): Promise<T> {
+	run<T>(fn: () => Promise<T>, priority: Priority = false): Promise<T> {
 		return new Promise<T>((resolve, reject) => {
-			const job: Job = { urgent, go: () => Promise.resolve().then(fn).then(resolve, reject) }
-			const at = urgent ? this.queue.findIndex((j) => !j.urgent) : -1
+			const prio = level(priority)
+			const urgent = prio > 0
+			const job: Job = { prio, go: () => Promise.resolve().then(fn).then(resolve, reject) }
+			// Delante de todas las de menos prioridad (el chat pasa delante del detalle, y este de las de fondo)
+			const at = urgent ? this.queue.findIndex((j) => j.prio < prio) : -1
 			if (at < 0) this.queue.push(job)
 			else this.queue.splice(at, 0, job)
 			// Si la cola dormía esperando turno para una de fondo, la urgente la despierta: tiene su hueco reservado
@@ -99,7 +106,7 @@ class Bucket {
 		for (;;) {
 			const t = this.now()
 			this.stamps = this.stamps.filter((s) => t - s < this.spec.windowMs)
-			const urgent = this.queue[0]?.urgent ?? false
+			const urgent = (this.queue[0]?.prio ?? 0) > 0
 			// Mientras el usuario está tocando (una urgente hace poco), las de fondo ceden un hueco más
 			const busyUser = t - this.lastUrgent < 2 * this.spec.windowMs
 			const room = urgent || this.spec.max < 2 ? this.spec.max : Math.max(1, this.spec.max - (busyUser ? 2 : 1))
@@ -123,8 +130,8 @@ export class RateLimiter<K extends string> {
 		this.now = now
 	}
 
-	run<T>(key: K, fn: () => Promise<T>, urgent = false): Promise<T> {
-		return this.bucket(key).run(fn, urgent)
+	run<T>(key: K, fn: () => Promise<T>, priority: Priority = false): Promise<T> {
+		return this.bucket(key).run(fn, priority)
 	}
 
 	waitMs(key: K) {
