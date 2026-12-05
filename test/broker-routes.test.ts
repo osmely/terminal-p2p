@@ -440,3 +440,30 @@ test('historial: las completadas de una página, con las partes de tus ofertas p
 	assert.equal(finals.a1, false)
 	assert.equal(body.more, false)
 })
+
+test('mis operaciones: la por rango tuya tomada entera (QvaPay la da por «completed») sigue mostrando su operación en curso', async () => {
+	const { fake, get } = await setup()
+	const me = { uuid: 'me', username: 'yo' }
+	const taker = { uuid: 't1', username: 'comprador' }
+	const recent = new Date(Date.now() - 60_000).toISOString()
+	fake.offers.r1 = { uuid: 'r1', type: 'sell', coin: 'ETECSA', amount: '50', receive: '14000', status: 'completed', offer_kind: 'flexible', available_amount: '0', updated_at: recent, User: me, Orders: [{ uuid: 'ord1', status: 'processing', amount: '50', receive: '14000', Taker: taker }] } as unknown as P2POffer
+	// Una vieja, ya terminada hace días: no se pide su detalle
+	fake.offers.r0 = { uuid: 'r0', type: 'sell', coin: 'ETECSA', amount: '20', receive: '5600', status: 'completed', offer_kind: 'flexible', available_amount: '0', updated_at: '2026-11-01T00:00:00Z', User: me, Orders: [] } as unknown as P2POffer
+	let reads: string[] = []
+	const getOffer = fake.client.getOffer
+	;(fake.client as unknown as { getOffer: typeof getOffer }).getOffer = async (uuid: string, u?: boolean) => (reads.push(uuid), getOffer(uuid, u))
+	const { body } = await get('/trades')
+	const t = body.trades.find((x: { id: string }) => x.id === 'r1:ord1')
+	assert.ok(t, 'la operación en curso aparece')
+	assert.deepEqual([t.status, t.role, t.order, t.counterparty.username], ['processing', 'owner', 'ord1', 'comprador'])
+	assert.deepEqual(reads, ['r1'])
+	// Ya completada: se lee una vez más, queda guardada y no se vuelve a pedir mientras no cambie
+	;(fake.offers.r1 as unknown as { Orders: { status: string }[] }).Orders[0].status = 'completed'
+	reads = []
+	const again = (await get('/trades')).body
+	assert.equal(again.trades.find((x: { id: string }) => x.id === 'r1:ord1').status, 'completed')
+	reads = []
+	const third = (await get('/trades')).body
+	assert.deepEqual(reads, [])
+	assert.equal(third.trades.find((x: { id: string }) => x.id === 'r1:ord1').status, 'completed')
+})

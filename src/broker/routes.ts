@@ -50,7 +50,10 @@ const CONNECT_WINDOW_MS = 10 * 60_000
 const CHAT_WATCH = 3
 const CHAT_ACTIVE = new Set(['processing', 'paid', 'revision'])
 // Ofertas por rango propias cuyo detalle se lee para ver las órdenes que otros tomaron
-const FLEX_WATCH = 4
+const FLEX_WATCH = 5
+// Una por rango tuya que ya no está abierta (QvaPay pone «completed» a la que se tomó entera, con su operación aún en
+// curso) se mira si cambió en este tiempo
+const FLEX_RECENT_MS = 48 * 3_600_000
 const TICKS = new Set<string>(COINS.map((c) => c.tick))
 // Valores que QvaPay acepta en los requisitos de una oferta
 // Imágenes del chat: los tipos que acepta QvaPay y un tope (el terminal las reduce antes de enviarlas)
@@ -114,6 +117,8 @@ export class Broker {
 	readonly dryRun: boolean
 	private connectAttempts = new Map<string, number[]>()
 	private seen: Seen | null = null
+	// Por rango tuyas que ya no están abiertas y cuyas órdenes ya terminaron: no se vuelven a leer mientras no cambien
+	private flexDone = new Map<string, { at: string; trades: Trade[] }>()
 	private coinFields: Record<string, PaymentField[]> | null = null
 	// Por lado y mercado («sell:BANK_CUP» para vender, «buy:BANK_CUP» para comprar)
 	private swapQuotes = new Map<string, { user: string; at: number; offers: SwapOffer[] }>()
@@ -343,22 +348,47 @@ export class Broker {
 	private async trades(acc: Account) {
 		const list = await acc.client.listOffers({ my: true, take: 50 })
 		const { trades, openOffers } = toTrades(list.data, acc.me.uuid)
-		// Las órdenes de tus ofertas por rango solo vienen en su detalle
-		const flex = openOffers.filter((o) => o.kind === 'flexible').slice(0, FLEX_WATCH)
 		// Si un detalle falla, sus órdenes de la lectura anterior siguen: si desaparecieran un ciclo,
 		// al volver no se sabría qué cambió entretanto y se perdería el aviso
 		const before = this.seen?.user === acc.me.uuid ? (this.seen.last?.trades ?? []) : []
 		const previousOrders = (offer: string) => before.filter((t) => t.offerUuid === offer && t.role === 'owner' && t.order)
+		// Las órdenes de tus ofertas por rango solo vienen en su detalle. Se leen las que tienen alguna parte tomada:
+		// primero las que tenían una operación en curso, luego las abiertas, luego las que ya no lo están (tomada entera:
+		// QvaPay la da por «completed» aunque su operación siga en curso, y sin esto no salía en «En curso»)
+		const now = Date.now()
+		const done: Trade[] = []
+		const flex = list.data
+			.filter((o) => o.User?.uuid === acc.me.uuid && o.offer_kind === 'flexible')
+			.flatMap((o) => {
+				const cached = this.flexDone.get(o.uuid)
+				if (cached && cached.at === (o.updated_at ?? '')) return void done.push(...cached.trades), []
+				const had = previousOrders(o.uuid)
+				const taken = num(o.available_amount) < num(o.amount) - 1e-9
+				const rank = had.some((t) => CHAT_ACTIVE.has(t.status)) ? 0 : o.status === 'open' ? (taken || had.length ? 1 : -1) : now - Date.parse(o.updated_at ?? '') < FLEX_RECENT_MS ? 2 : -1
+				return rank < 0 ? [] : [{ o, rank }]
+			})
+			.sort((a, b) => a.rank - b.rank)
+			.slice(0, FLEX_WATCH)
+			.map((x) => x.o)
 		const orders = await Promise.all(
 			flex.map((o) =>
 				acc.client
-					.getOffer(o.offerUuid)
-					.then((d) => orderTrades(d, acc.me.uuid))
-					.catch(() => previousOrders(o.offerUuid)),
+					.getOffer(o.uuid)
+					.then((d) => {
+						const got = orderTrades(d, acc.me.uuid)
+						// Ya cerrada y sin nada en curso: queda guardada y no se vuelve a pedir mientras no cambie
+						if (d.status !== 'open' && !got.some((t) => CHAT_ACTIVE.has(t.status))) this.flexDone.set(o.uuid, { at: o.updated_at ?? '', trades: got })
+						return got
+					})
+					.catch(() => previousOrders(o.uuid)),
 			),
 		)
+		// Las que no tocó leer esta vez conservan lo de la lectura anterior
+		const read = new Set(flex.map((o) => o.uuid))
+		const listed = new Set(list.data.map((o) => o.uuid))
+		const kept = before.filter((t) => t.role === 'owner' && t.order && t.kind === 'flexible' && listed.has(t.offerUuid) && !read.has(t.offerUuid) && !done.some((d) => d.id === t.id))
 		const ids = new Set(trades.map((t) => t.id))
-		for (const t of orders.flat()) if (!ids.has(t.id)) trades.push(t)
+		for (const t of [...orders.flat(), ...done, ...kept]) if (!ids.has(t.id)) (ids.add(t.id), trades.push(t))
 		await Promise.all(
 			trades
 				.filter((t) => CHAT_ACTIVE.has(t.status))
