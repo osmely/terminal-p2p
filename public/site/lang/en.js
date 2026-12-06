@@ -176,4 +176,5 @@
 	'coin.CUPCASH': 'CUP Cash',
 	'coin.USDCASH': 'USD Cash',
 	'coin.EURCASH': 'EUR Cash',
+	'coin.KEYCOIN': 'KeyCoin',
 }

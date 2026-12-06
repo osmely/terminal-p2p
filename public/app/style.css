@@ -272,7 +272,7 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .layout {
 	display: grid; gap: var(--gap); padding: var(--gap) 16px;
 	/* Tamaños que se pueden cambiar arrastrando los bordes (resize.js) */
-	grid-template-columns: var(--c-markets, 318px) minmax(0, 1fr) var(--c-book, 390px);
+	grid-template-columns: var(--c-markets, 360px) minmax(0, 1fr) var(--c-book, 390px);
 	grid-template-areas:
 		'markets chart book'
 		'markets insights book'
@@ -298,7 +298,11 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .empty .btn { margin-top: 12px; }
 
 /* ══ Mercados ═════════════════════════════════════════════════════════ */
-.markets-search { padding: 10px 12px 6px; }
+.markets-search { padding: 10px 12px 6px; display: flex; gap: 6px; }
+.markets-search .input { flex: 1; min-width: 0; }
+.mk-favbtn { flex: none; min-width: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); color: #e0a100; font-size: 15px; font-weight: 600; cursor: pointer; }
+.mk-favbtn { color: var(--muted); font-size: 17px; }
+.mk-favbtn.on { background: rgba(224, 161, 0, .14); border-color: #e0a100; color: #e0a100; }
 /* Mercados del P2P o acciones de QvaPay (stocks.js) */
 .mk-kind .seg-tab { padding: 4px 10px; font-size: 12.5px; }
 .markets-cols, .mrow { display: grid; grid-template-columns: minmax(0, 1fr) 66px 66px; gap: 6px; padding: 0 12px; align-items: center; }
@@ -313,6 +317,10 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .mrow .mname b { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mrow .mname span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mrow .num { font-size: 12px; }
+.markets-cols.has-fav, .mrow.has-fav { grid-template-columns: minmax(0, 1fr) 66px 66px 34px; padding-right: 14px; }
+.mrow .mfav { justify-self: center; font-size: 19px; line-height: 1; color: var(--muted); opacity: .5; padding: 8px 6px; margin: -8px -6px; cursor: pointer; }
+.mrow .mfav:hover { opacity: 1; }
+.mrow .mfav.on { color: #e0a100; opacity: 1; }
 .mrow .num.bid { color: var(--bid); }
 .mrow .num.ask { color: var(--ask); }
 /* Icono del mercado (de QvaPay): debajo, la inicial, que se ve si la imagen no carga */

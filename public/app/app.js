@@ -68,6 +68,8 @@ const state = {
 	book: null,
 	history: [],
 	overview: [],
+	// El filtro ★ junto al buscador: solo los mercados favoritos
+	favOnly: store.get('favOnly', false),
 	informal: null,
 	ranking: null,
 	actScope: store.get('actScope', 'coin') === 'all' ? 'all' : 'coin',
@@ -346,13 +348,33 @@ function marketRows(query) {
 	const rows = state.overview.filter((c) => !q || c.name.toLowerCase().includes(q) || TPI18N.coin(c.tick, c.name).toLowerCase().includes(q) || c.tick.toLowerCase().includes(q) || c.unit.toLowerCase().includes(q))
 	if (!rows.length) return `<div class="empty">${tl('app.noResults')}</div>`
 	const here = (c) => c.tick === state.coin && !window.TPStocks?.on
-	return rows
-		.map(
-			(c) => `<button class="mrow ${here(c) ? 'active' : ''}" data-tick="${c.tick}" role="option" aria-selected="${here(c)}">
+	const fav = favMarkets()
+	// La estrellita tras el nombre marca o quita el favorito; con el filtro ★ encendido (y sin buscar) solo salen ellos
+	const row = (c) => {
+		const on = fav.has(c.tick)
+		return `<button class="mrow has-fav ${here(c) ? 'active' : ''}" data-tick="${c.tick}" role="option" aria-selected="${here(c)}">
 				<span class="mmeta">${coinIcon(c)}<span class="mname"><b>${esc(TPI18N.coin(c.tick, c.name))}</b><span>QUSD/${esc(c.unit)}${c.count24h ? ` · ${tl('app.ops24h', { n: String(c.count24h) })}` : ''}</span></span></span>
-				${price(c.bid, c.avgBuy, 'bid')}${price(c.ask, c.avgSell, 'ask')}</button>`,
-		)
-		.join('')
+				${price(c.bid, c.avgBuy, 'bid')}${price(c.ask, c.avgSell, 'ask')}<span class="mfav ${on ? 'on' : ''}" data-fav="${c.tick}" role="button" aria-pressed="${on}" title="${tl(on ? 'app.favOff' : 'app.favOn')}" aria-label="${tl(on ? 'app.favOff' : 'app.favOn')}">${on ? '★' : '☆'}</span></button>`
+	}
+	if (state.favOnly && !q) {
+		const top = rows.filter((c) => fav.has(c.tick))
+		return top.length ? top.map(row).join('') : `<div class="empty">${tl('app.favEmpty')}</div>`
+	}
+	return rows.map(row).join('')
+}
+
+// Mercados favoritos: se guardan en el navegador. Ordenan también la columna colapsada
+const favMarkets = () => new Set(store.get('favMarkets', []))
+const byFav = (list) => {
+	const fav = favMarkets()
+	return state.favOnly && fav.size ? list.filter((c) => fav.has(c.tick) || c.tick === state.coin) : list
+}
+function toggleFav(tick) {
+	const fav = favMarkets()
+	if (fav.has(tick)) fav.delete(tick)
+	else fav.add(tick)
+	store.set('favMarkets', [...fav])
+	renderMarkets()
 }
 
 // Tira horizontal de mercados (pantallas sin la columna de mercados)
@@ -366,7 +388,12 @@ function renderMarkets() {
 	$('marketKind').hidden = !window.TPStocks
 	$('marketCols').innerHTML = stocks
 		? `<span>${tl('app.colStock')}</span><span>${tl('app.colPrice')}</span><span>${tl('app.colToday')}</span>`
-		: `<span>${tl('app.colMarket')}</span><span>${tl('app.colBuy')}</span><span>${tl('app.colSell')}</span>`
+		: `<span>${tl('app.colMarket')}</span><span>${tl('app.colBuy')}</span><span>${tl('app.colSell')}</span><span></span>`
+	$('marketCols').classList.toggle('has-fav', !stocks)
+	$('favEdit').hidden = stocks
+	$('favEdit').classList.toggle('on', state.favOnly)
+	$('favEdit').setAttribute('aria-pressed', String(state.favOnly))
+	$('favEdit').textContent = state.favOnly ? '★' : '☆'
 	$('marketList').innerHTML = marketRows($('marketSearch').value)
 	renderRail()
 }
@@ -396,7 +423,7 @@ function renderRail() {
 	const coin = state.overview.find((c) => c.tick === state.coin)
 	const html = stocks
 		? `${window.TPStocks.rail()}<button class="rail-btn rail-kind" data-kind="p2p" title="${tl('app.p2pMarkets')}" aria-label="${tl('app.p2pMarkets')}">${coinIcon(coin)}</button>`
-		: state.overview
+		: byFav(state.overview)
 				.map((c) => {
 					const here = c.tick === state.coin && !window.TPStocks?.on
 					const name = TPI18N.coin(c.tick, c.name)
@@ -2097,12 +2124,20 @@ function bind() {
 		renderMarketsPanel()
 	})
 	const pickMarket = (e) => {
+		const fav = e.target.closest('[data-fav]')
+		if (fav) return toggleFav(fav.dataset.fav)
 		const el = e.target.closest('[data-tick], [data-stk], [data-kind]')
 		if (el?.dataset.tick) selectCoin(el.dataset.tick)
 		else if (el?.dataset.stk) window.TPStocks?.open(el.dataset.stk)
 		else if (el?.dataset.kind) switchMarketKind(el.dataset.kind)
 	}
 	$('marketList').addEventListener('click', pickMarket)
+	$('favEdit').addEventListener('click', () => {
+		state.favOnly = !state.favOnly
+		store.set('favOnly', state.favOnly)
+		renderMarkets()
+		$('marketList').scrollTop = 0
+	})
 	$('marketRail').addEventListener('click', pickMarket)
 	$('marketKind').addEventListener('click', pickMarket)
 	// El par: en escritorio abre la columna si estaba colapsada y va al buscador; sin columna, abre la hoja

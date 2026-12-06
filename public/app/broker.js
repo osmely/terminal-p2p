@@ -122,7 +122,7 @@ const copyBtn = (value, label) => `<button class="copy" data-copy="${esc(value)}
 // nunca la del mercado que tienes abierto (una operación en USDT salía «por 90 CUP»)
 // Los demás salen con su código (PAYPAL, XRP…), salvo los que tienen una moneda clara
 const CRYPTO_UNIT = /^(USDT|USDC|BUSD|BTC|ETH|LTC|BNB|TRX|DOGE|SOL|BCH|DASH|XMR|ADA)/
-const OTHER_UNIT = { BANK: 'USD', BANK_INTL: 'USD', BANK_EUR: 'EUR', EURCASH: 'EUR', SBERBANK: 'RUB', PIX: 'BRL', MATICMAINNET: 'MATIC' }
+const OTHER_UNIT = { BANK: 'USD', BANK_INTL: 'USD', BANK_EUR: 'EUR', EURCASH: 'EUR', SBERBANK: 'RUB', PIX: 'BRL', KEYCOIN: 'KC', MATICMAINNET: 'MATIC' }
 const unitOf = (tick) =>
 	state.overview.find((c) => c.tick === tick)?.unit ??
 	(state.book?.coin?.tick === tick ? state.book.coin.unit : (OTHER_UNIT[tick] ?? String(tick ?? '').match(CRYPTO_UNIT)?.[1] ?? String(tick ?? '')))

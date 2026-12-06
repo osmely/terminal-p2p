@@ -35,13 +35,15 @@ const BASE_COINS = [
 // Mercados que solo salen en staging, para ver cómo se mueven antes de añadirlos de verdad. Staging se reconoce por
 // __STAGING__ en el Worker (la pone wrangler en env.staging: define) y por el dominio en el navegador (data.js es el
 // mismo archivo en los dos entornos)
-// Ahora ninguno (USDT de TRON y de BSC pasaron a la lista de siempre el 2026-11-06; PayPal, Pix y EUR Efectivo el
-// 2026-11-08)
-const STAGING_COINS = [] as const as readonly { tick: never; name: string; unit: string; logo: string; net?: string }[]
+// (USDT de TRON y de BSC pasaron a la lista de siempre el 2026-11-06; PayPal, Pix y EUR Efectivo el 2026-11-08)
+const STAGING_COINS = [
+	// Saldo de la app KeyCard BBM (1 KC = 1 USD), se entrega con códigos de tarjeta regalo; QvaPay lo abrió el 2026-12-05
+	{ tick: 'KEYCOIN', name: 'KeyCoin', unit: 'KC', logo: 'keycoin' },
+] as const
 declare const __STAGING__: boolean | undefined
 const IS_STAGING = (typeof __STAGING__ !== 'undefined' && __STAGING__ === true) || /(^|\.)staging\./.test((globalThis as { location?: { hostname?: string } }).location?.hostname ?? '')
 
-export type Tick = (typeof BASE_COINS)[number]['tick']
+export type Tick = (typeof BASE_COINS)[number]['tick'] | (typeof STAGING_COINS)[number]['tick']
 // logo: el icono de QvaPay (media.qvapay.com/coins/<logo>.svg); net: la red, para distinguir mercados con el mismo icono
 export const COINS: readonly { tick: Tick; name: string; unit: string; logo: string; net?: string }[] = IS_STAGING ? [...BASE_COINS, ...STAGING_COINS] : BASE_COINS
 

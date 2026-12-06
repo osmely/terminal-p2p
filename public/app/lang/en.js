@@ -43,6 +43,7 @@
 	'html.marketsClose': 'Close the market list',
 	'html.close': 'Close',
 	'html.search': 'Search…',
+	'html.favEdit': 'Favorites only',
 	'html.colMarket': 'Market',
 	'html.colBuy': 'Bid',
 	'html.colSell': 'Ask',
@@ -147,6 +148,9 @@
 	'app.noConnection': 'No connection',
 	'app.avg24h': '24 h average of completed trades',
 	'app.noResults': 'No results',
+	'app.favOn': 'Add to favorites',
+	'app.favOff': 'Remove from favorites',
+	'app.favEmpty': 'Tap ☆ next to a market to see it here',
 	'app.ops24h': '{n} ops 24 h',
 	'app.colStock': 'Stock',
 	'app.colPrice': 'Price',
@@ -1490,4 +1494,5 @@
 	'coin.CUPCASH': 'CUP Cash',
 	'coin.USDCASH': 'USD Cash',
 	'coin.EURCASH': 'EUR Cash',
+	'coin.KEYCOIN': 'KeyCoin',
 }

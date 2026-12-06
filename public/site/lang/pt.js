@@ -176,4 +176,5 @@
 	'coin.CUPCASH': 'CUP em Espécie',
 	'coin.USDCASH': 'USD em Espécie',
 	'coin.EURCASH': 'EUR em Espécie',
+	'coin.KEYCOIN': 'KeyCoin',
 }

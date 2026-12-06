@@ -176,4 +176,5 @@
 	'coin.CUPCASH': 'CUP Efectivo',
 	'coin.USDCASH': 'USD Efectivo',
 	'coin.EURCASH': 'EUR Efectivo',
+	'coin.KEYCOIN': 'KeyCoin',
 }

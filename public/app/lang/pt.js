@@ -43,6 +43,7 @@
 	'html.marketsClose': 'Fechar a lista de mercados',
 	'html.close': 'Fechar',
 	'html.search': 'Buscar…',
+	'html.favEdit': 'Só favoritos',
 	'html.colMarket': 'Mercado',
 	'html.colBuy': 'Compra',
 	'html.colSell': 'Venda',
@@ -147,6 +148,9 @@
 	'app.noConnection': 'Sem conexão',
 	'app.avg24h': 'Média de 24 h do que foi concluído',
 	'app.noResults': 'Sem resultados',
+	'app.favOn': 'Marcar como favorito',
+	'app.favOff': 'Remover dos favoritos',
+	'app.favEmpty': 'Toque em ☆ ao lado do nome de um mercado para vê-lo aqui',
 	'app.ops24h': '{n} ops 24 h',
 	'app.colStock': 'Ação',
 	'app.colPrice': 'Preço',
@@ -1490,4 +1494,5 @@
 	'coin.CUPCASH': 'CUP em Espécie',
 	'coin.USDCASH': 'USD em Espécie',
 	'coin.EURCASH': 'EUR em Espécie',
+	'coin.KEYCOIN': 'KeyCoin',
 }
