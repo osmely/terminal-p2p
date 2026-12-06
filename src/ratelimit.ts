@@ -26,8 +26,10 @@ export type BucketName = keyof typeof QVAPAY_BUCKETS
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-// Prioridad: 0 de fondo, 1 lo que el usuario abre (detalle de oferta), 2 el chat (leer y enviar)
-export type Priority = boolean | 0 | 1 | 2
+// Prioridad (más alta, antes): 3 tomar una oferta (se compite por milisegundos); 2 los botones que el usuario pulsa y
+// espera (liberar, calificar, comprobante, editar, cambio rápido) y el chat; 1 lo que abre para mirar (una operación,
+// una oferta); 0 lo automático (historial, «En curso», mensajes nuevos). true equivale a 1
+export type Priority = boolean | 0 | 1 | 2 | 3
 const level = (p: Priority) => (p === true ? 1 : p === false ? 0 : p)
 
 interface Job {

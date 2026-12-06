@@ -7,6 +7,7 @@ import type { SavedMethod, StockPortfolio } from '../qvapay/types.ts'
 import { logger } from '../log.ts'
 import { locale, tl } from '../i18n.ts'
 import { QvaPayError, type QvaPayClient } from '../qvapay/client.ts'
+import type { Priority } from '../ratelimit.ts'
 import { num, type CreateOfferBody, type EditOfferBody, type Me, type P2POffer, type P2POrder, type P2PUser, type PaymentField, type Requirements } from '../qvapay/types.ts'
 import { bankOf, COINS, type Market } from '../terminal/market.ts'
 import { pendingCount, tradeAlerts } from './alerts.ts'
@@ -94,7 +95,7 @@ export const signed = (text: string) => (chatSignOn() ? `${text}\n${CHAT_SIGN}` 
 // El comentario de cada calificación que se hace desde el terminal: queda en el perfil de la contraparte
 export const RATE_NOTE = 'Calificado desde Terminal P2P - terminalp2p.com'
 // El saludo al comprar (tomar una venta) y cuando alguien toma tu oferta: solo con la firma puesta
-const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent = false) => {
+const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent: Priority = false) => {
 	if (!chatSignOn()) return
 	void acc.client.sendChat(offer, signed(text).slice(0, 599), order ?? undefined, urgent).catch(() => {})
 }
@@ -608,9 +609,11 @@ export class Broker {
 	) {
 		const step: TakeStep = { offer: t.offer, user: '—', status: 'pending', order: null }
 		const notes: string[] = []
-		const urgent = !!opts.urgent
+		// Tomar va por delante de todo (3); el chat de después, como el resto del chat (2)
+		const take: Priority = 3
+		const urgent: Priority = 2
 		const fast = side === 'buy' ? opts.fast : undefined
-		const o = fast ? null : await (opts.pre ?? acc.client.getOffer(t.offer, urgent)).catch(() => null)
+		const o = fast ? null : await (opts.pre ?? acc.client.getOffer(t.offer, take)).catch(() => null)
 		step.user = fast ? fast.user : (o?.User?.username ?? '—')
 		const user = step.user
 		if (!fast) {
@@ -631,7 +634,7 @@ export class Broker {
 			code = e instanceof QvaPayError ? e.code : undefined
 		}
 		const applyMs = Date.now() - t0
-		const now = await acc.client.getOffer(t.offer, urgent).catch(() => null)
+		const now = await acc.client.getOffer(t.offer, take).catch(() => null)
 		if (now) step.user = now.User?.username ?? step.user
 		const held = now ? heldTake(now, flexible, before, order, acc.me.uuid) : error ? 'unknown' : { order, price: null }
 		if (held === 'unknown') {
@@ -703,8 +706,8 @@ export class Broker {
 		// Vendiendo, el saldo y la oferta se leen a la vez
 		let pre: Promise<P2POffer | null> | undefined
 		if (side === 'sell') {
-			pre = acc.client.getOffer(t.offer, true).catch(() => null)
-			const me = await acc.client.me(true)
+			pre = acc.client.getOffer(t.offer, 3).catch(() => null)
+			const me = await acc.client.me(3)
 			acc.me = me
 			if (t.amount > num(me.balance) + 1e-9) return json(200, { ok: false, error: tl('routes.noBalanceNeed', { need: t.amount, have: num(me.balance) }) })
 		}
@@ -714,7 +717,7 @@ export class Broker {
 
 	private async editOffer({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
+		const o = await acc.client.getOffer(String(b.offer ?? ''), 2)
 		if (o.User?.uuid !== acc.me.uuid) return json(403, { error: tl('routes.onlyOwnEdit') })
 		if (o.status !== 'open') return json(400, { error: tl('routes.editOnlyOpen') })
 		const flexible = o.offer_kind === 'flexible'
@@ -752,8 +755,8 @@ export class Broker {
 
 	private async applyOffer({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		// Estado fresco antes de comprometer nada
-		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
+		// Estado fresco antes de comprometer nada (es una toma: va por delante de todo)
+		const o = await acc.client.getOffer(String(b.offer ?? ''), 3)
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.status === 'open' && o.pause) return json(409, { error: pausedError(o.pause) })
 		if (o.status !== 'open') return json(409, { error: tl('routes.offerGone') })
@@ -806,7 +809,7 @@ export class Broker {
 	private async proofs({ url }: Ctx, acc: Account) {
 		const offer = url.searchParams.get('offer') ?? ''
 		const order = url.searchParams.get('order') || undefined
-		const { attachments, limits } = await acc.client.attachments(offer, order)
+		const { attachments, limits } = await acc.client.attachments(offer, order, 1)
 		return json(200, {
 			proofs: attachments
 				.filter((a) => a && ID.test(String(a.uuid)))
@@ -830,7 +833,8 @@ export class Broker {
 		if (!(file instanceof Blob) || !ext) return json(400, { error: tl('routes.proofType') })
 		if (file.size > PROOF_MAX) return json(413, { error: tl('routes.proofTooBig') })
 		try {
-			await acc.client.uploadAttachment(offer, file, `comprobante.${ext}`, order)
+			// Lo hace el usuario en la operación: pasa delante de lo de fondo (el historial), como el chat
+			await acc.client.uploadAttachment(offer, file, `comprobante.${ext}`, order, 2)
 		} catch (err) {
 			// Sin respuesta: pudo subirse igual, y como no se puede borrar, mandarlo otra vez lo duplicaría
 			if (err instanceof QvaPayError) throw err
@@ -847,7 +851,7 @@ export class Broker {
 		if (!ID.test(id)) return json(400, { error: tl('routes.proofGone') })
 		let blob: Blob
 		try {
-			blob = await acc.client.attachmentFile(offer, id, order)
+			blob = await acc.client.attachmentFile(offer, id, order, 1)
 		} catch (err) {
 			if (err instanceof QvaPayError && err.status === 404) return json(404, { error: tl('routes.proofGone') })
 			throw err
@@ -901,7 +905,7 @@ export class Broker {
 	// subió del que viste. Lo demás es una compra normal: el vendedor te da sus datos y le pagas desde «Mis operaciones»
 	private async swapBuy({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
+		const o = await acc.client.getOffer(String(b.offer ?? ''), 3)
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.type !== 'sell') return json(400, { error: tl('routes.buyOnlySell') })
 		if (o.only_vip && acc.me.vip !== true) return json(400, { error: tl('routes.vipOnly') })
@@ -922,7 +926,7 @@ export class Broker {
 	// fresco que sigue abierta, que no es solo para VIP y que el precio no bajó del que viste
 	private async swap({ req }: Ctx, acc: Account) {
 		const b = await readJson(req)
-		const o = await acc.client.getOffer(String(b.offer ?? ''), true)
+		const o = await acc.client.getOffer(String(b.offer ?? ''), 3)
 		if (o.User?.uuid === acc.me.uuid) return json(400, { error: tl('routes.ownOffer') })
 		if (o.type !== 'buy') return json(400, { error: tl('routes.sellOnlyBuy') })
 		if (o.only_vip && acc.me.vip !== true) return json(400, { error: tl('routes.vipOnly') })
@@ -974,8 +978,9 @@ export class Broker {
 				if (Date.now() - (this.released.get(key) ?? 0) < RELEASE_GRACE_MS) return already
 				// Estado fresco: se libera lo que está en "pagado" y también lo que espera el pago (el dinero puede llegar sin
 				// que el comprador marque «Pagué»; quien recibe decide, como en la web de QvaPay)
+				// Lo pide el usuario: la lectura pasa delante de lo de fondo (si no, esperaba a que cargara el historial)
 				const fresh = async () => {
-					const o = await c.getOffer(offer)
+					const o = await c.getOffer(offer, 2)
 					return { o, status: order ? o.Orders?.find((x) => x.uuid === order)?.status : o.status }
 				}
 				const { o, status } = await fresh()
@@ -1002,7 +1007,7 @@ export class Broker {
 				// Estado fresco: si alguien la tomó mientras la tenías abierta, cancelarla en QvaPay no la cancela,
 				// abre una disputa con quien la tomó (venta) o la devuelve al mercado (compra). Solo se cancela
 				// publicada; en una por partes QvaPay ya rechaza cancelarla entera con órdenes en curso
-				const o = await c.getOffer(offer)
+				const o = await c.getOffer(offer, 2)
 				// Ya cancelada (desde otra pestaña, la web de QvaPay o un toque repetido): no hay nada que hacer
 				if (o.status === 'cancelled') return json(200, { ok: true, message: tl('routes.alreadyCancelled') })
 				if (o.offer_kind !== 'flexible' && o.status !== 'open')
@@ -1024,7 +1029,7 @@ export class Broker {
 			}
 			case 'rate': {
 				const rating = Math.min(5, Math.max(1, Math.round(Number(b.rating) || 5)))
-				await c.rate(offer, order, rating, RATE_NOTE, b.edit === true)
+				await c.rate(offer, order, rating, RATE_NOTE, b.edit === true, 2)
 				return json(200, { ok: true, message: tl('routes.ratingSaved') })
 			}
 		}

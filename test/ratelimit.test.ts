@@ -63,3 +63,14 @@ test('prioridades: el chat (2) sale antes que el detalle de la oferta (1), y est
 	await Promise.all(all)
 	assert.deepEqual(done, ['a', 'chat', 'detalle', 'detalle2', 'b', 'c'])
 })
+
+test('prioridades: tomar una oferta (3) sale antes que el chat (2) y que todo lo demás', async () => {
+	const limiter = new RateLimiter({ k: { max: 1, windowMs: 100 } })
+	const done: string[] = []
+	const job = (name: string, p: 0 | 1 | 2 | 3 = 0) => limiter.run('k', async () => void done.push(name), p)
+	const all = [job('a'), job('b')]
+	await new Promise((r) => setTimeout(r, 20))
+	all.push(job('chat', 2), job('detalle', 1), job('tomar', 3))
+	await Promise.all(all)
+	assert.deepEqual(done, ['a', 'tomar', 'chat', 'detalle', 'b'])
+})

@@ -497,5 +497,5 @@ test('calificar desde el terminal: la nota va con el comentario del terminal', a
 	const broker = new Broker({ accounts: { get: async () => acc } as unknown as AccountStore, market: { wake() {} }, dryRun: false })
 	const res = (await broker.handle(new Request('https://app.terminalp2p.com/api/broker/trade/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Broker': '1' }, body: JSON.stringify({ action: 'rate', offer: 'of1', order: 'o1', rating: 5 }) })))!
 	assert.equal(res.status, 200)
-	assert.deepEqual(rates, [['of1', 'o1', 5, 'Calificado desde Terminal P2P - terminalp2p.com', false]])
+	assert.deepEqual(rates, [['of1', 'o1', 5, 'Calificado desde Terminal P2P - terminalp2p.com', false, 2]])
 })

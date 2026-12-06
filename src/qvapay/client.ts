@@ -124,7 +124,7 @@ export class QvaPayClient {
 
 	// ── Lectura ────────────────────────────────────────────────────────────
 
-	me(urgent = false) {
+	me(urgent: Priority = false) {
 		return this.request<Me>('GET', '/user', { bucket: 'general', urgent })
 	}
 
@@ -155,7 +155,7 @@ export class QvaPayClient {
 		return this.request<SavedMethod[]>('GET', '/user/payment-methods', { bucket: 'general' })
 	}
 
-	async getOffer(uuid: string, urgent = false) {
+	async getOffer(uuid: string, urgent: Priority = false) {
 		const res = await this.request<{ p2p: P2POffer }>('GET', `/p2p/${uuid}`, { bucket: 'general', urgent })
 		return res.p2p
 	}
@@ -203,13 +203,13 @@ export class QvaPayClient {
 	}
 
 	// Los comprobantes de pago de una operación y lo que te queda por subir (en una por rango, los de esa orden)
-	async attachments(uuid: string, order?: string) {
-		const res = await this.request<{ attachments?: Attachment[]; limits?: AttachmentLimits }>('GET', `/p2p/${uuid}/attachments`, { bucket: 'general', query: { order } })
+	async attachments(uuid: string, order?: string, urgent: Priority = false) {
+		const res = await this.request<{ attachments?: Attachment[]; limits?: AttachmentLimits }>('GET', `/p2p/${uuid}/attachments`, { bucket: 'general', query: { order }, urgent })
 		return { attachments: res?.attachments ?? [], limits: res?.limits ?? null }
 	}
 
 	// El archivo de un comprobante, tal cual (imagen o PDF). No pasa por request(): la respuesta no es JSON
-	async attachmentFile(uuid: string, id: string, order?: string) {
+	async attachmentFile(uuid: string, id: string, order?: string, urgent: Priority = false) {
 		const url = new URL(`${this.baseUrl}/p2p/${uuid}/attachments/${id}`)
 		if (order) url.searchParams.set('order', order)
 		const res = await this.limiter.run('general', () =>
@@ -218,6 +218,7 @@ export class QvaPayClient {
 				cache: 'no-store',
 				signal: AbortSignal.timeout(PROOF_TIMEOUT_MS),
 			}),
+			urgent,
 		)
 		if (!res.ok) {
 			const data = (await res.json().catch(() => null)) as { error?: string; message?: string; code?: string } | null
@@ -306,10 +307,10 @@ export class QvaPayClient {
 	// Calificar; si ya calificaste, QvaPay pide PATCH para cambiarla (dentro de su plazo de 72 h). Con edit (el
 	// terminal ya ve tu nota) va directo al PATCH: una llamada por cambio en vez de dos. Si el PATCH no vale porque
 	// aún no había nota, se califica con POST
-	async rate(uuid: string, order: string | undefined, rating: number, comment?: string, edit = false) {
+	async rate(uuid: string, order: string | undefined, rating: number, comment?: string, edit = false, urgent: Priority = false) {
 		if (this.dryRun) return void log.info(`[DRY] ${edit ? 'PATCH' : 'POST'} /p2p/${uuid}/rate`, { order, rating })
 		// Sin etiquetas automáticas: "rápido" o "confiable" no valen para una mala nota
-		const opts = { bucket: 'general' as const, body: { order, rating, comment }, write: true }
+		const opts = { bucket: 'general' as const, body: { order, rating, comment }, write: true, urgent }
 		if (edit)
 			try {
 				return void (await this.request('PATCH', `/p2p/${uuid}/rate`, opts))
@@ -338,14 +339,14 @@ export class QvaPayClient {
 	}
 
 	// Comprobante del pago (JPG, PNG, WEBP o PDF, hasta 4 MB). Solo quien paga; no se puede borrar ni reemplazar
-	async uploadAttachment(uuid: string, file: Blob, name: string, order?: string) {
+	async uploadAttachment(uuid: string, file: Blob, name: string, order?: string, urgent: Priority = false) {
 		if (this.dryRun) {
 			log.info(`[DRY] POST /p2p/${uuid}/attachments${order ? `?order=${order}` : ''}`)
 			return { attachment: null as Attachment | null }
 		}
 		const form = new FormData()
 		form.append('file', file, name)
-		return this.request<{ attachment?: Attachment }>('POST', `/p2p/${uuid}/attachments`, { bucket: 'general', query: { order }, form, write: true, timeoutMs: PROOF_TIMEOUT_MS })
+		return this.request<{ attachment?: Attachment }>('POST', `/p2p/${uuid}/attachments`, { bucket: 'general', query: { order }, form, write: true, urgent, timeoutMs: PROOF_TIMEOUT_MS })
 	}
 
 	async sendChat(uuid: string, message: string, order?: string, urgent: Priority = false) {
