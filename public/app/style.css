@@ -51,6 +51,120 @@
 	color-scheme: light;
 }
 
+/* ══ Temas Pro (data-skin) sobre el modo claro u oscuro: cada uno fija también data-theme, así los gráficos y
+   lo demás que mira claro/oscuro siguen igual. Compra y venta, siempre verde y rojo bien distintos ══ */
+:root[data-skin='terminal'] {
+	--bg: #050806; --surface: #0a100c; --surface-2: #0e1611; --surface-3: #142019;
+	--line: #18281d; --line-strong: #24402c;
+	--text: #c9f7d2; --text-2: #92d39e; --muted: #5e8d68;
+	--ask: #ff5f56; --ask-bg: rgba(255, 95, 86, 0.13);
+	--bid: #39e27a; --bid-bg: rgba(57, 226, 122, 0.12);
+	--accent: #1fae5b; --accent-bg: rgba(57, 226, 122, 0.12);
+	--warn: #e5c07b; --warn-bg: rgba(229, 192, 123, 0.13);
+	--shadow: 0 12px 40px rgba(0, 0, 0, 0.6); --overlay: rgba(0, 0, 0, 0.65);
+	--sans: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+:root[data-skin='midnight'] {
+	--bg: #0a0f1f; --surface: #10172e; --surface-2: #151f3b; --surface-3: #1b2747;
+	--line: #1e2a4b; --line-strong: #2c3b66;
+	--text: #e7ecff; --text-2: #aeb8dc; --muted: #7c87b2;
+	--ask: #ff5c7a; --ask-bg: rgba(255, 92, 122, 0.13);
+	--bid: #2ed3a0; --bid-bg: rgba(46, 211, 160, 0.12);
+	--accent: #6f8fff; --accent-bg: rgba(111, 143, 255, 0.16);
+	--warn: #f5c451; --warn-bg: rgba(245, 196, 81, 0.13);
+	--shadow: 0 12px 40px rgba(0, 0, 0, 0.45); --overlay: rgba(5, 8, 20, 0.65);
+}
+:root[data-skin='habana'] {
+	--bg: #f5eddf; --surface: #fffaf1; --surface-2: #fbf2e4; --surface-3: #f2e6d2;
+	--line: #e9dac2; --line-strong: #dac5a3;
+	--text: #2a1c10; --text-2: #5a4330; --muted: #8a7157;
+	--ask: #c2412d; --ask-bg: rgba(194, 65, 45, 0.1);
+	--bid: #23854a; --bid-bg: rgba(35, 133, 74, 0.11);
+	--accent: #0b7c86; --accent-bg: rgba(11, 124, 134, 0.11);
+	--warn: #b5761a; --warn-bg: rgba(181, 118, 26, 0.12);
+	--shadow: 0 12px 40px rgba(60, 35, 10, 0.14); --overlay: rgba(42, 28, 16, 0.45);
+}
+
+:root[data-skin='ocean'] {
+	--bg: #071a1f; --surface: #0b242b; --surface-2: #0f2d35; --surface-3: #143841;
+	--line: #17363e; --line-strong: #24505b;
+	--text: #e2f4f6; --text-2: #a7cfd4; --muted: #6f9aa1;
+	--ask: #ff6b6b; --ask-bg: rgba(255, 107, 107, 0.12);
+	--bid: #3ee0b0; --bid-bg: rgba(62, 224, 176, 0.12);
+	--accent: #1597ab; --accent-bg: rgba(21, 151, 171, 0.15);
+	--warn: #ffd166; --warn-bg: rgba(255, 209, 102, 0.13);
+	--shadow: 0 12px 40px rgba(0, 0, 0, 0.5); --overlay: rgba(0, 0, 0, 0.65);
+}
+:root[data-skin='amoled'] {
+	--bg: #000000; --surface: #0a0a0a; --surface-2: #111111; --surface-3: #1a1a1a;
+	--line: #1c1c1c; --line-strong: #2e2e2e;
+	--text: #f2f2f2; --text-2: #bdbdbd; --muted: #808080;
+	--ask: #ff4d5e; --ask-bg: rgba(255, 77, 94, 0.12);
+	--bid: #22d38f; --bid-bg: rgba(34, 211, 143, 0.12);
+	--accent: #4f7cff; --accent-bg: rgba(79, 124, 255, 0.15);
+	--warn: #f5c04a; --warn-bg: rgba(245, 192, 74, 0.13);
+	--shadow: 0 12px 40px rgba(0, 0, 0, 0.5); --overlay: rgba(0, 0, 0, 0.65);
+}
+:root[data-skin='sunset'] {
+	--bg: #1a1020; --surface: #22152b; --surface-2: #2a1a35; --surface-3: #332041;
+	--line: #34223f; --line-strong: #4a3159;
+	--text: #f6e9f5; --text-2: #d4b8d2; --muted: #9c7f9e;
+	--ask: #ff5d73; --ask-bg: rgba(255, 93, 115, 0.12);
+	--bid: #4fd1a5; --bid-bg: rgba(79, 209, 165, 0.12);
+	--accent: #e86f35; --accent-bg: rgba(232, 111, 53, 0.15);
+	--warn: #ffc857; --warn-bg: rgba(255, 200, 87, 0.13);
+	--shadow: 0 12px 40px rgba(0, 0, 0, 0.5); --overlay: rgba(0, 0, 0, 0.65);
+}
+:root[data-skin='coffee'] {
+	--bg: #1b1410; --surface: #231a15; --surface-2: #2b211b; --surface-3: #352921;
+	--line: #362a22; --line-strong: #4d3c30;
+	--text: #f3e7dc; --text-2: #cdb8a5; --muted: #977f6b;
+	--ask: #ef5f4f; --ask-bg: rgba(239, 95, 79, 0.12);
+	--bid: #5cc98a; --bid-bg: rgba(92, 201, 138, 0.12);
+	--accent: #b07a45; --accent-bg: rgba(176, 122, 69, 0.15);
+	--warn: #e9c46a; --warn-bg: rgba(233, 196, 106, 0.13);
+	--shadow: 0 12px 40px rgba(0, 0, 0, 0.5); --overlay: rgba(0, 0, 0, 0.65);
+}
+
+/* Ventana de apariencia: los temas en una lista a la izquierda, los parámetros a la derecha */
+.modal-card:has(.look-modal) { width: min(720px, 100%); }
+.look-grid { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: start; }
+.skin-list { display: flex; flex-direction: column; gap: 6px; }
+.skin-opt { display: flex; flex-direction: column; gap: 5px; padding: 7px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font: 600 13px var(--sans); text-align: left; cursor: pointer; }
+.skin-opt[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.skin-opt .sw { display: flex; width: 100%; height: 18px; border-radius: 4px; overflow: hidden; border: 1px solid rgba(127, 127, 127, 0.25); }
+.skin-opt .sw i { display: block; flex: 1; height: 100%; }
+.skin-opt .lock { font: 600 10.5px var(--sans); color: var(--warn); }
+.look-side { min-width: 0; }
+/* En la computadora la lista de temas no estira la ventana: del alto de los parámetros, con scroll */
+.skin-wide { max-height: 330px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.look-h { margin: 0 0 8px; font: 600 13px var(--sans); color: var(--text-2); }
+.look-vars { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.look-var { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.look-var span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.look-var input[type='color'] { width: 30px; height: 26px; padding: 0; border: 1px solid var(--line-strong); border-radius: 6px; background: none; cursor: pointer; flex: none; }
+.look-var input[type='color']::-webkit-color-swatch-wrapper { padding: 2px; }
+.look-var input[type='color']::-webkit-color-swatch { border: none; border-radius: 4px; }
+.look-fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.look-fonts label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.look-fonts select { padding: 7px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font: 13px var(--sans); }
+.look-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.look-foot .hint { margin: 0; text-align: right; }
+/* En el teléfono los temas van en un desplegable arriba (con el elegido a la vista) y los parámetros debajo */
+.skin-drop { display: none; }
+.skin-drop summary { list-style: none; position: relative; padding-right: 30px; }
+.skin-drop summary::-webkit-details-marker { display: none; }
+.skin-drop summary::after { content: '▾'; position: absolute; right: 10px; bottom: 7px; color: var(--muted); font-size: 13px; }
+.skin-drop[open] summary::after { content: '▴'; }
+.skin-drop .skin-list { margin-top: 6px; }
+@media (max-width: 560px) {
+	.look-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+	.skin-drop { display: block; }
+	.skin-wide { display: none; }
+	.look-foot { flex-direction: column; align-items: flex-start; }
+	.look-foot .hint { text-align: left; }
+}
+
 :root {
 	--mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 	--sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;

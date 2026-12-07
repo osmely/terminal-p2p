@@ -1025,7 +1025,7 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 	try {
 		// Con Pro apagado en el panel: nadie es Pro ni puede comprar, y no empiezan los días gratis. La consulta de
 		// estado sigue dejando la sesión del simulador, y los avisos de pago de QvaPay se siguen atendiendo
-		if (!(await proEnabled(db, now)) && !['POST /pro/status', 'POST /pro/leave', 'POST /pro/rotate', 'POST /pro/webhook', 'POST /api/pro/webhook', 'POST /pro/telegram/webhook', 'POST /pro/telegram/unlink', 'POST /pro/diag', 'POST /pro/inbox', 'POST /pro/inbox/read', 'POST /pro/inbox/hide'].includes(route)) return json(404, { error: 'Pro aún no está disponible' })
+		if (!(await proEnabled(db, now)) && !['POST /pro/status', 'POST /pro/leave', 'POST /pro/rotate', 'POST /pro/webhook', 'POST /api/pro/webhook', 'POST /pro/telegram/webhook', 'POST /pro/telegram/unlink', 'POST /pro/diag', 'POST /pro/inbox', 'POST /pro/inbox/read', 'POST /pro/inbox/hide', 'POST /pro/look', 'POST /pro/look/save'].includes(route)) return json(404, { error: 'Pro aún no está disponible' })
 		// El buzón: los mensajes de tu cuenta (la que confirmó QvaPay) y marcar leídos. Va aunque Pro esté apagado
 		if (route === 'POST /pro/inbox' || route === 'POST /pro/inbox/read' || route === 'POST /pro/inbox/hide') {
 			const b = await readBody(req)
@@ -1035,6 +1035,24 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			if (route === 'POST /pro/inbox/read') await markRead(db, who.username, Array.isArray(b.ids) ? b.ids.map(Number) : [], now)
 			if (route === 'POST /pro/inbox/hide') await hideMessages(db, who.username, Array.isArray(b.ids) ? b.ids.map(Number) : [], now)
 			return json(200, await listInbox(db, who.username, now))
+		}
+		// La apariencia del terminal (tema, colores, letras), guardada con tu cuenta: la misma en todos tus dispositivos.
+		// Va aunque Pro esté apagado; qué se aplica sin Pro lo decide el terminal
+		if (route === 'POST /pro/look' || route === 'POST /pro/look/save') {
+			const b = await readBody(req)
+			const who = await readWho(req.headers.get('cookie'), printOf(b.print), env.PRO_KEY, now)
+			t.skip = true
+			if (!who) return json(403, { error: 'Conecta tu cuenta de QvaPay', code: 'TP_WHO' })
+			if (!env.PRO?.put) return json(200, { look: null })
+			const key = `look/${accountOf(who.username)}`
+			if (route === 'POST /pro/look/save') {
+				const look = cleanLook(b.look, now)
+				if (!look) return json(400, { error: 'Apariencia no válida' })
+				await env.PRO.put(key, JSON.stringify(look))
+				return json(200, { look })
+			}
+			const raw = await env.PRO.get(key)
+			return json(200, { look: raw ? JSON.parse(raw) : null })
 		}
 		// ¿Este dispositivo es Pro?
 		if (route === 'POST /pro/status') {
@@ -3034,4 +3052,25 @@ async function searchPage(env: ProEnv, flash: string, now: number, q: string, ur
 		`Buscar «${escHtml(q)}»`,
 		`${pageHead(`Resultados para «${escHtml(q)}»`, '<a href="/admin/pro">Quitar la búsqueda</a>', proSearch(q))}${flash}${await accountsPanel(env, now, q, url)}${await paymentsPanel(env, now, q, url)}${await unpaidPanel(env, now, q)}${await movesPanel(env, q, url)}`,
 	)
+}
+
+// ── Apariencia ───────────────────────────────────────────────────────
+// Lo único que se guarda: el tema, colores #rrggbb de los parámetros conocidos y las letras de una lista
+const LOOK_PRESETS = ['dark', 'light', 'terminal', 'midnight', 'habana', 'ocean', 'amoled', 'sunset', 'coffee']
+const LOOK_VARS = ['bg', 'surface', 'surface-2', 'surface-3', 'line', 'text', 'text-2', 'muted', 'accent', 'bid', 'ask', 'warn']
+const LOOK_FONTS = ['system', 'rounded', 'narrow', 'mono']
+const HEX = /^#[0-9a-f]{6}$/
+export function cleanLook(v: unknown, now: number) {
+	const l = v as { preset?: unknown; vars?: unknown; sans?: unknown; num?: unknown } | null
+	if (!l || typeof l !== 'object' || !LOOK_PRESETS.includes(String(l.preset))) return null
+	const vars: Record<string, string> = {}
+	if (l.vars && typeof l.vars === 'object')
+		for (const [k, c] of Object.entries(l.vars as Record<string, unknown>)) if (LOOK_VARS.includes(k) && HEX.test(String(c).toLowerCase())) vars[k] = String(c).toLowerCase()
+	return {
+		preset: String(l.preset),
+		vars,
+		sans: LOOK_FONTS.includes(String(l.sans)) ? String(l.sans) : 'system',
+		num: LOOK_FONTS.includes(String(l.num)) ? String(l.num) : 'mono',
+		at: now,
+	}
 }

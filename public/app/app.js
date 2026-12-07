@@ -2269,10 +2269,9 @@ function bind() {
 	// Menú ⋯ del móvil: la ayuda, el idioma y el tema de la barra de arriba, juntos
 	const moreNav = $('moreNav')
 	const paintMoreNav = () => {
-		const light = document.documentElement.dataset.theme === 'light'
 		$('moreNavMenu').innerHTML = `${document.querySelector('.help-menu').innerHTML}
 			<div class="more-row">${TPI18N.langs.map((lg) => `<button type="button" data-lang="${lg}" aria-checked="${lg === TPI18N.lang}">${lg.toUpperCase()}</button>`).join('')}</div>
-			<div class="more-row"><button type="button" data-theme-go>${tl(light ? 'html.themeDark' : 'html.themeLight')}</button></div>`
+			<div class="more-row"><button type="button" data-theme-go>${tl('theme.title')}</button></div>`
 	}
 	moreNav.addEventListener('toggle', () => moreNav.open && paintMoreNav())
 	$('moreNavMenu').addEventListener('click', (e) => {
@@ -2284,15 +2283,28 @@ function bind() {
 		}
 	})
 	document.addEventListener('click', (e) => moreNav.open && !moreNav.contains(e.target) && moreNav.removeAttribute('open'))
-	$('themeBtn').addEventListener('click', () => {
-		const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
-		document.documentElement.dataset.theme = next
-		store.set('theme', next)
-		themeHistory()
-		themeCandles()
-		window.TPStocks?.theme()
-		drawActive()
+	$('themeBtn').addEventListener('click', showThemes)
+	$('modal').addEventListener('click', (e) => {
+		const o = e.target.closest('[data-skin-go]')
+		if (o) return pickTheme(o.dataset.skinGo)
+		if (e.target.closest('#lookReset')) return editLook({ vars: {}, sans: 'system', num: 'mono' }, true)
+		if (e.target.closest('#lookPro')) return closeModal(), typeof showPro === 'function' && showPro()
 	})
+	$('modal').addEventListener('input', (e) => {
+		const v = e.target.closest('[data-look-var]')
+		if (v) return editLook({ vars: { ...look.vars, [v.dataset.lookVar]: v.value.toLowerCase() } })
+	})
+	$('modal').addEventListener('change', (e) => {
+		if (e.target.id === 'lookSans') return editLook({ sans: e.target.value })
+		if (e.target.id === 'lookNum') return editLook({ num: e.target.value })
+	})
+	// Sin Pro (o al vencerse) se ve claro u oscuro; y con la cuenta, la apariencia que tengas guardada en el servidor
+	document.addEventListener('tp:pro', () => {
+		paintLook()
+		syncLook()
+	})
+
+
 
 	const f = state.filters
 	$('fVip').checked = f.vip
@@ -2423,3 +2435,120 @@ document.addEventListener('visibilitychange', () => {
 	loadBook()
 	loadOverview()
 })
+
+// ── Apariencia: claro y oscuro gratis; los tres temas y cambiar colores y letras, con Pro ───
+// theme.js la aplica antes de pintar; aquí se edita y se guarda con tu cuenta (servidor: POST /pro/look)
+const SKINS = [
+	{ id: 'dark', sw: ['#181a20', '#1e2329', '#1fc28b', '#f6465d'] },
+	{ id: 'light', sw: ['#f3f5f8', '#ffffff', '#0f9d6e', '#d9304a'] },
+	{ id: 'terminal', pro: true, sw: ['#050806', '#0a100c', '#39e27a', '#ff5f56'] },
+	{ id: 'midnight', pro: true, sw: ['#0a0f1f', '#151f3b', '#2ed3a0', '#ff5c7a'] },
+	{ id: 'habana', pro: true, sw: ['#f5eddf', '#fffaf1', '#23854a', '#c2412d'] },
+	{ id: 'ocean', pro: true, sw: ['#071a1f', '#0f2d35', '#3ee0b0', '#ff6b6b'] },
+	{ id: 'amoled', pro: true, sw: ['#000000', '#111111', '#22d38f', '#ff4d5e'] },
+	{ id: 'sunset', pro: true, sw: ['#1a1020', '#2a1a35', '#4fd1a5', '#ff5d73'] },
+	{ id: 'coffee', pro: true, sw: ['#1b1410', '#2b211b', '#5cc98a', '#ef5f4f'] },
+]
+let look = { vars: {}, sans: 'system', num: 'mono', at: 0, ...TPLook.saved() }
+// Con Pro apagado en el panel no se ofrece Pro: todo queda para todos
+const lookPro = () => !window.TPPro?.enabled || !!window.TPPro?.active
+const skinAllowed = (id) => !SKINS.find((x) => x.id === id)?.pro || lookPro()
+
+function repaintTheme() {
+	themeHistory()
+	themeCandles()
+	window.TPStocks?.theme()
+	drawActive()
+}
+function paintLook() {
+	TPLook.apply(look, lookPro())
+	repaintTheme()
+}
+
+// Cada cambio se ve al momento, se guarda aquí y, un poco después (por si sigues moviendo un color), en tu cuenta
+let lookTimer = null
+function editLook(patch, redraw = false) {
+	look = { ...look, ...patch, at: Date.now() }
+	store.set('look', look)
+	paintLook()
+	clearTimeout(lookTimer)
+	lookTimer = setTimeout(pushLook, 1500)
+	if (redraw) showThemes()
+}
+async function pushLook() {
+	const pro = window.TPPro
+	if (!pro?.print || typeof proFetch !== 'function' || !bk?.acct?.connected) return
+	try {
+		await proFetch('/pro/look/save', { print: pro.print, look })
+	} catch {}
+}
+// Al conectar: la más reciente gana (la del servidor si la cambiaste en otro dispositivo; si no, se sube la de aquí)
+let lookSyncedFor = null
+async function syncLook() {
+	const pro = window.TPPro
+	if (!pro?.print || pro.print === lookSyncedFor || typeof proFetch !== 'function' || !bk?.acct?.connected) return
+	lookSyncedFor = pro.print
+	try {
+		const d = await proFetch('/pro/look', { print: pro.print })
+		if (d.look && (d.look.at ?? 0) > (look.at ?? 0)) {
+			look = { vars: {}, sans: 'system', num: 'mono', ...d.look }
+			store.set('look', look)
+			paintLook()
+		} else if (look.at && (!d.look || look.at > (d.look.at ?? 0))) pushLook()
+	} catch {
+		lookSyncedFor = null
+	}
+}
+
+function pickTheme(id) {
+	if (!skinAllowed(id)) {
+		closeModal()
+		return typeof showPro === 'function' && showPro()
+	}
+	// Otro tema empieza con sus colores: lo que habías cambiado era sobre el anterior
+	editLook({ preset: id, vars: {} }, true)
+}
+
+const LOOK_LABELS = { bg: 'lookBg', surface: 'lookSurface', 'surface-2': 'lookSurface2', 'surface-3': 'lookSurface3', line: 'lookLine', text: 'lookText', 'text-2': 'lookText2', muted: 'lookMuted', accent: 'lookAccent', bid: 'lookBid', ask: 'lookAsk', warn: 'lookWarn' }
+// El color que se ve ahora de cada parámetro, en #rrggbb para el selector
+function hexOf(name) {
+	const v = css(`--${name}`)
+	if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase()
+	const c = document.createElement('canvas').getContext('2d')
+	c.fillStyle = v || '#000'
+	return /^#[0-9a-f]{6}$/i.test(c.fillStyle) ? c.fillStyle : '#000000'
+}
+
+function showThemes() {
+	if (typeof openModal !== 'function') return pickTheme(look.preset === 'light' ? 'dark' : 'light')
+	const cur = TPLook.BASE[look.preset] ? (skinAllowed(look.preset) ? look.preset : TPLook.BASE[look.preset]) : 'dark'
+	const pro = lookPro()
+	const fontOpts = (sel) => TPLook.FONTS.map((f) => `<option value="${f}" ${f === sel ? 'selected' : ''}>${tl(`theme.font.${f}`)}</option>`).join('')
+	const custom = pro
+		? `<div class="look-edit">
+			<div class="look-vars">${TPLook.VARS.map(
+				(k) => `<label class="look-var"><input type="color" data-look-var="${k}" value="${hexOf(k)}" /><span>${tl(`theme.${LOOK_LABELS[k]}`)}</span></label>`,
+			).join('')}</div>
+			<div class="look-fonts">
+				<label>${tl('theme.sans')}<select id="lookSans">${fontOpts(look.sans ?? 'system')}</select></label>
+				<label>${tl('theme.num')}<select id="lookNum">${fontOpts(look.num ?? 'mono')}</select></label>
+			</div>
+			<div class="look-foot"><button type="button" class="link" id="lookReset">${tl('theme.reset')}</button><span class="hint">${tl(bk?.acct?.connected ? 'theme.savedAccount' : 'theme.savedHere')}</span></div>
+		</div>`
+		: `<button type="button" class="btn block" id="lookPro">★ ${tl('theme.customPro')}</button>`
+	const skinButtons = SKINS.map(
+		(x) => `<button type="button" class="skin-opt" role="radio" aria-checked="${x.id === cur}" data-skin-go="${x.id}">
+			<span class="sw">${x.sw.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
+			<span class="nm">${tl(`theme.${x.id}`)}${x.pro && !skinAllowed(x.id) ? ` <span class="lock">★ Pro</span>` : ''}</span></button>`,
+	).join('')
+	openModal(`<div class="stack look-modal"><h3>${tl('theme.title')}</h3>
+		<div class="look-grid">
+			<details class="skin-drop">
+				<summary class="skin-opt"><span class="sw">${(SKINS.find((x) => x.id === cur) ?? SKINS[0]).sw.map((c) => `<i style="background:${c}"></i>`).join('')}</span><span class="nm">${tl(`theme.${cur}`)}</span></summary>
+				<div class="skin-list">${skinButtons}</div>
+			</details>
+			<div class="skin-list skin-wide" role="radiogroup">${skinButtons}</div>
+			<div class="look-side"><h4 class="look-h">${tl('theme.custom')}</h4>${custom}</div>
+		</div>
+		</div>`)
+}
