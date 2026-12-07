@@ -93,6 +93,8 @@ let liveRadar = false
 // «Actividad» con todos los mercados: si se pidió y si ya se le dijo al servidor en esta conexión
 let liveAll = false
 let liveAllSent = false
+// La última vez que se le dijo al servidor si la pestaña estaba a la vista
+let liveVis = true
 let liveFeed = false
 // Mercados pedidos de los que ya llegó el libro completo: esos dejan de leerse con el token
 let liveReady = new Set<string>()
@@ -180,11 +182,14 @@ function syncLive() {
 	const key = subs.join()
 	// También si el radar está encendido (para el panel: cuándo lo tuvo cada cuenta)
 	const radarOn = watchers.has('radar')
-	if (key === liveSubs && radarOn === liveRadar && liveAll === liveAllSent) return
+	// Si la pestaña está a la vista: escondida (con el radar encendido sigue conectada) no cuenta como en línea
+	const vis = !document.hidden
+	if (key === liveSubs && radarOn === liveRadar && liveAll === liveAllSent && vis === liveVis) return
 	liveSubs = key
 	liveRadar = radarOn
 	liveAllSent = liveAll
-	ws.send(JSON.stringify({ sub: subs, radar: radarOn, all: liveAll }))
+	liveVis = vis
+	ws.send(JSON.stringify({ sub: subs, radar: radarOn, all: liveAll, vis }))
 	liveReady = new Set([...liveReady].filter((c) => subs.includes(c)))
 	market.setLiveCoins([...liveReady])
 }
@@ -219,7 +224,10 @@ function wake() {
 	if (nextAt - Date.now() <= WAKE_IF_FURTHER_THAN_MS) return
 	schedule(50)
 }
-document.addEventListener('visibilitychange', () => !document.hidden && wake())
+document.addEventListener('visibilitychange', () => {
+	syncLive()
+	if (!document.hidden) wake()
+})
 // Otra pestaña conectó o desconectó una cuenta recordada: esta se recarga para no seguir con la anterior
 window.addEventListener('storage', (e) => e.key === TOKEN_KEY && location.reload())
 void loop()

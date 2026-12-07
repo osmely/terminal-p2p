@@ -20,6 +20,8 @@ import { referenceOf } from '../src/terminal/stats.ts'
 
 // Un terminal cuenta como en línea si su conexión dio señal de vida (cada 25 s) en este rato
 const TERMINAL_SEEN_MS = 90_000
+// Escondida más de esto, ya no cuenta como en línea con el terminal (unos minutos: sale a la app del banco a pagar y vuelve)
+const HIDDEN_GRACE_MS = 3 * 60_000
 // Las completadas de cada mercado se piden así de seguido, y las tomas cuentan para la actividad durante esto
 const DONE_EVERY_MS = 5 * 60_000
 // Las mejores de cada lado que ve la mini app
@@ -41,6 +43,9 @@ interface Sock {
 	radar?: boolean
 	// Si en «Actividad» eligió «Todos los mercados»
 	all?: boolean
+	// Desde cuándo tiene la pestaña escondida (null o sin dato: a la vista). Con el radar encendido la conexión sigue
+	// viva en segundo plano, y no por eso está en línea
+	hid?: number | null
 }
 
 export class LiveBook {
@@ -476,7 +481,7 @@ export class LiveBook {
 	// El terminal dice qué mercados quiere (el que mira y los del radar): se le manda su libro y desde entonces cada cambio
 	async webSocketMessage(ws: WebSocket, msg: string | ArrayBuffer) {
 		if (typeof msg !== 'string' || msg.length > 1000) return
-		let m: { sub?: unknown; radar?: unknown; all?: unknown }
+		let m: { sub?: unknown; radar?: unknown; all?: unknown; vis?: unknown }
 		try {
 			m = JSON.parse(msg)
 		} catch {
@@ -486,7 +491,9 @@ export class LiveBook {
 		const subs = [...new Set(m.sub.map(String).filter((c) => TICKS.has(c)))].slice(0, TICKS.size)
 		const was = ws.deserializeAttachment() as Sock | null
 		const before = new Set(was?.subs ?? [])
-		ws.serializeAttachment({ ...was, subs, pro: !!was?.pro, radar: m.radar === true, all: m.all === true } satisfies Sock)
+		// A la vista o escondida (los terminales de antes no lo dicen: a la vista); se guarda desde cuándo está escondida
+		const hid = m.vis === false ? (was?.hid ?? Date.now()) : null
+		ws.serializeAttachment({ ...was, subs, pro: !!was?.pro, radar: m.radar === true, all: m.all === true, hid } satisfies Sock)
 		// La lista de mercados siempre va al día (el mejor precio de cada uno)
 		if (!before.size) ws.send(this.topMsg())
 		// La actividad de todos los mercados, al elegirla
@@ -961,12 +968,14 @@ export class LiveBook {
 		return { sent }
 	}
 
-	// Quien tiene el terminal abierto: su conexión mandó señal de vida (cada 25 s) hace poco
+	// Quien tiene el terminal abierto y a la vista: su conexión mandó señal de vida (cada 25 s) hace poco y la pestaña no
+	// lleva escondida más de unos minutos
 	private terminalUsers(now = Date.now()) {
 		const out = new Set<string>()
 		for (const ws of this.ctx.getWebSockets()) {
 			const s = ws.deserializeAttachment() as Sock | null
 			if (!s?.u) continue
+			if (s.hid && now - s.hid > HIDDEN_GRACE_MS) continue
 			const seen = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? s.at ?? 0
 			if (now - seen <= TERMINAL_SEEN_MS) out.add(s.u.toLowerCase())
 		}
