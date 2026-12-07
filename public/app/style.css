@@ -359,7 +359,7 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 	/* Los números, del ancho de lo que llevan (en caracteres de la fuente del libro: 12.5px × 0.6): precio hasta 1,140.00,
 	   QUSD hasta 123,456 y el acumulado con algo más de aire. Todo lo demás, para la contraparte */
 	--cw: 7.5px;
-	display: grid; grid-template-columns: calc(var(--cw) * 8.5) calc(var(--cw) * 7.5) calc(var(--cw) * 10) minmax(0, 1fr); gap: 8px; padding: 0 12px;
+	display: grid; grid-template-columns: calc(var(--cw) * 8.5) calc(var(--cw) * 11.5) calc(var(--cw) * 10) minmax(0, 1fr); gap: 8px; padding: 0 12px;
 }
 .book-cols { font-size: 11px; color: var(--muted); padding-top: 8px; padding-bottom: 6px; }
 .book-cols span:nth-child(2), .book-cols span:nth-child(3) { text-align: right; }
@@ -375,6 +375,10 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .bids .lvl .p { color: var(--bid); }
 .lvl .u, .lvl .c { text-align: right; }
 .lvl .c { color: var(--muted); }
+/* Por rango: mínimo↔máximo en una línea, algo más chico para que quepa 1,000↔12,000 (columna de 11.5 caracteres) */
+.lvl .u.rng { font-size: 11px; white-space: nowrap; letter-spacing: -0.2px; }
+/* En la letra del libro ↔ sale diminuta: se dibuja con la otra, del alto de los números */
+.lvl .u.rng i { font: 15px/1 var(--sans); font-style: normal; margin: 0 1px; vertical-align: -1px; }
 .lvl .who { font: 11.5px var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lvl .who em { font-style: normal; color: var(--text-2); }
 .flag { font-size: 10px; margin-left: 3px; }
@@ -912,7 +916,7 @@ a.icon-btn { text-decoration: none; }
 
 	/* El libro ocupa la pantalla; el acumulado ya lo dibuja la barra de fondo */
 	.area-book { height: max(460px, calc(100dvh - 128px)); }
-	.book-cols, .lvl { grid-template-columns: calc(var(--cw) * 8.5) calc(var(--cw) * 7.5) minmax(0, 1fr); }
+	.book-cols, .lvl { grid-template-columns: calc(var(--cw) * 8.5) calc(var(--cw) * 11.5) minmax(0, 1fr); }
 	.book-cols span:nth-child(3), .lvl .c { display: none; }
 	.lvl { height: 30px; }
 	/* Nombres largos: se recorta el nombre, no la reputación */

@@ -690,6 +690,14 @@ const REOPEN_MARK = 3
 // Tu cuenta es VIP (broker.js lo sabe): las «solo VIP» no se apagan
 const vipMe = () => typeof myVip === 'function' && myVip()
 
+// Ofertas por rango: mínimo ↔ máximo de una orden en vez de lo disponible; el acumulado sigue sumando lo disponible.
+// En el teléfono no hay tooltip que lo diga
+function usdCell(l) {
+	if (l.kind !== 'flexible') return `<span class="u">${fmtU(l.usd)}</span>`
+	const max = Math.min(l.orderMax ?? l.usd, l.usd)
+	return `<span class="u rng">${fmtU(l.orderMin ?? 0.1)}<i>↔</i>${fmtU(max)}</span>`
+}
+
 function levelRow(l, side, cum, maxCum) {
 	const color = side === 'ask' ? 'var(--ask-bg)' : 'var(--bid-bg)'
 	const w = maxCum ? Math.max(2, (cum / maxCum) * 100) : 0
@@ -706,7 +714,7 @@ function levelRow(l, side, cum, maxCum) {
 	const reopTag = reop ? `<span class="reop-tag" title="${esc(tl('app.tipReopens', { n: String(l.reopens) }))}">↺${l.reopens}</span>` : ''
 	return `<div class="lvl ${l.outlier || (l.vipOnly && !vipMe()) ? 'dim' : ''} ${mine ? 'mine' : ''} ${reop ? 'reop' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
 		style="${mark?.style ?? ''}background-image:linear-gradient(to left, ${color} ${w}%, transparent ${w}%)">
-		<span class="p">${fmtP(l.price)}</span><span class="u">${fmtU(l.usd)}</span><span class="c">${fmtU(cum)}</span>
+		<span class="p">${fmtP(l.price)}</span>${usdCell(l)}<span class="c">${fmtU(cum)}</span>
 		<span class="who">${reopTag}${mine ? `<b class="you">${tl('app.you')}</b>` : ''}${medal}<em${l.user === '—' ? ' class="anon"' : `${mine ? '' : onlineAttr(l.user)}${!mine && onlineCls(l.user) ? ` class="${onlineCls(l.user).trim()}"` : ''} title="${tl('app.seeProfileOf', { user: esc(l.user) })}"`}>${esc(l.user)}</em>${isPlatform(l.user) ? ` <span class="plat" title="${tl('app.platTitle')}">🏦</span>` : ''} ${l.ops}${bank}${flags ? `<span class="flag">${flags}</span>` : ''}</span></div>`
 }
 
