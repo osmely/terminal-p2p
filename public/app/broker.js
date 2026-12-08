@@ -2305,6 +2305,7 @@ function renderTake(uuid, side, l, coin, preset) {
 			<span>${youBuy ? tl('broker.tkSells') : tl('broker.tkBuys')}</span><b>${fmtM(l.usd)} QUSD</b><span></span>
 			${flex ? `<span>${tl('broker.tkPerOrder')}</span><b>${min ? `${fmtM(min)}–${fmtM(max)}` : tl('broker.tkUpTo', { max: fmtM(max) })} QUSD</b><span></span>` : ''}
 			<span>${tl('broker.kvPrice')}</span><b>${fmtP(l.price)} ${unit}</b><span></span>
+			${typeof CASH_MARKETS !== 'undefined' && CASH_MARKETS.has(coin) ? `<span>${tl('broker.kvPlace')}</span><b>📍 ${l.place ? esc(placeText(l.place)) : tl('app.noPlaceShort')}</b><span></span>` : ''}
 			<span>${tl('broker.kvPay')}</span><b id="tkPay"></b><span></span>
 			<span>${tl('broker.kvReceive')}</span><b id="tkGet"></b><span></span>
 			<span id="tkFeeK">${tl('broker.kvFee')}</span><b id="tkFee"></b><span></span>

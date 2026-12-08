@@ -677,6 +677,7 @@
 	'broker.kvReq': 'Requirements',
 	'broker.kvFee': 'QvaPay fee',
 	'broker.kvPrice': 'Price',
+	'broker.kvPlace': 'Place',
 	'broker.kvBank': 'Bank',
 	'broker.kvVis': 'Visibility',
 	'broker.kvPublicTg': 'Public on Telegram',
