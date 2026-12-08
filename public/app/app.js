@@ -57,6 +57,8 @@ const state = {
 	coin: urlCoin ?? store.get('coin', 'BANK_CUP'),
 	chart: store.get('chart', 'history'),
 	range: store.get('range', 7),
+	// Rango de «Operaciones», en horas (48: el de QvaPay)
+	done: [1, 6, 12, 24, 48, 72, 168].includes(store.get('doneH', 48)) ? store.get('doneH', 48) : 48,
 	frame: store.get('frame', '1h'),
 	candles: null,
 	view: store.get('view', 'book'),
@@ -1166,41 +1168,148 @@ function drawDepth() {
 	$('chartNote').title = $('chartNote').textContent
 }
 
+// «Operaciones»: los precios de lo que se completó de 1 h a una semana, ya resumidos por el servidor
+// (worker/completed.ts): barras de ventas y compras y sus cifras. De 1 h a 24 h, con Pro.
+// Lo último que llegó, con su mercado y rango, para no mezclar
+let doneRange = { key: null, data: null, loading: null }
+let doneView = null
+const DONE_PRO = [1, 6, 12, 24]
+const doneKey = () => `${state.coin}:${state.done}`
+const doneLocked = (h = state.done) => DONE_PRO.includes(h) && !!window.TPPro?.enabled && !window.TPPro?.active
+async function loadDone() {
+	const key = doneKey()
+	if (doneRange.loading === key) return
+	doneRange.loading = key
+	const pro = window.TPPro
+	const l = DONE_PRO.includes(state.done) && pro?.license ? `&l=${encodeURIComponent(pro.license)}` : ''
+	try {
+		const r = await fetch(`/data/completed?coin=${state.coin}&h=${state.done}${l}`, { cache: 'no-cache' })
+		// Un rango de Pro sin Pro (o con la licencia vencida): vuelve al de 48 h
+		if (r.status === 403 && state.done !== 48) {
+			doneRange.loading = null
+			state.done = 48
+			for (const o of document.querySelectorAll('[data-done]')) o.setAttribute('aria-checked', String(Number(o.dataset.done) === 48))
+			$('donePickBtn').textContent = '48 h'
+			if (state.chart === 'completed') drawCompleted()
+			return
+		}
+		if (!r.ok) throw new Error(String(r.status))
+		const d = await r.json()
+		if (key !== doneKey()) return
+		doneRange = { key, data: d, at: Date.now(), loading: null }
+		if (state.chart === 'completed') drawCompleted()
+	} catch {
+		if (doneRange.loading === key) doneRange.loading = null
+	}
+}
+
 function drawCompleted() {
 	const { ctx, width, height } = setupCanvas($('completed'))
-	const done = state.book?.completed
-	if (!done?.offers?.length) return emptyChart(ctx, width, height, tl('app.noRecentDone'))
-	const m = median(done.offers)
-	const lo = m * 0.9
-	const hi = m * 1.1
-	const xs = done.offers.filter((v) => v >= lo && v <= hi)
-	const BINS = 40
-	const bins = new Array(BINS).fill(0)
-	for (const v of xs) bins[Math.min(BINS - 1, Math.floor(((v - lo) / (hi - lo)) * BINS))]++
-	const maxB = Math.max(...bins, 1)
-	const pad = { l: 36, r: 40, t: 46, b: 26 }
-	const bw = (width - pad.l - pad.r) / BINS
-	const x = (v) => pad.l + ((v - lo) / (hi - lo)) * (width - pad.l - pad.r)
-	const y = (n) => height - pad.b - (n / maxB) * (height - pad.t - pad.b)
+	doneView = null
+	// Sin Pro, los rangos de Pro vuelven al de 48 h
+	if (doneLocked()) {
+		state.done = 48
+		$('donePickBtn').textContent = '48 h'
+	}
+	const fresh = doneRange.key === doneKey() && Date.now() - (doneRange.at ?? 0) < 5 * 60_000
+	if (!fresh) loadDone()
+	if (doneRange.key !== doneKey()) {
+		$('chartNote').textContent = ''
+		return emptyChart(ctx, width, height, tl('app.loading'))
+	}
+	const d = doneRange.data
+	if (!d?.count || d.median == null) {
+		$('chartNote').textContent = ''
+		return emptyChart(ctx, width, height, tl('app.noRecentDone'))
+	}
+	const { lo, hi } = d
+	const n = d.sell.bins.length
+	const totals = d.sell.bins.map((v, i) => v + d.buy.bins[i])
+	const maxB = Math.max(...totals, 1)
+	const compact = width < 520
+	// La primera línea va a la altura del botón de rango (arriba a la derecha), sin pasar por debajo de él
+	const top0 = 31
+	const pickW = ($('donePick').offsetWidth || 90) + 16
+	const pad = { l: 12, r: 12, t: top0 + (compact ? 94 : 58), b: 26 }
+	const W = width - pad.l - pad.r
+	const bw = W / n
+	const x = (v) => pad.l + ((v - lo) / (hi - lo)) * W
+	const y = (v) => height - pad.b - (v / maxB) * (height - pad.t - pad.b)
 
+	// Las cifras arriba: mediana, promedio, dónde está el 80 % del medio y cuántas ventas y compras
+	ctx.textAlign = 'left'
+	ctx.font = `600 13px ${css('--sans')}`
+	ctx.fillStyle = css('--text')
+	const hrs = d.window_hours
+	const span = hrs === 168 ? tl('app.doneWeek') : hrs >= 72 ? tl('app.doneDays', { d: String(Math.round(hrs / 24)) }) : `${hrs} h`
+	const head = [`${tl('app.doneMedian')} ${fmtP(d.median)}`, `${tl('app.doneAvg')} ${fmtP(d.average)}`, `${tl('app.done80')} ${fmtP(d.p10)} – ${fmtP(d.p90)}`]
+	// Primero cuántas y en cuánto tiempo (y las que no caben en las barras), con la misma letra que las cifras
+	// Si «fuera del gráfico» no cabe junto al botón: en la computadora va al final de las cifras; en el teléfono no se pone
+	const count = tl('app.doneNote2', { n: fmtU(d.count), span })
+	const out = d.outside ? tl('app.doneOutside', { n: fmtU(d.outside) }) : ''
+	const fits = !out || ctx.measureText(`${count}  ·  ${out}`).width <= width - pad.l - pickW
+	ctx.fillText(fits && out ? `${count}  ·  ${out}` : count, pad.l, top0)
+	if (!fits && !compact) head.push(out)
+	// Las cifras, en las líneas que hagan falta según el ancho
+	const lines = []
+	for (const part of head) {
+		const last = lines[lines.length - 1]
+		if (last && ctx.measureText(`${last}  ·  ${part}`).width <= width - pad.l - pad.r) lines[lines.length - 1] = `${last}  ·  ${part}`
+		else lines.push(part)
+	}
+	lines.forEach((t, i) => ctx.fillText(t, pad.l, top0 + 18 * (i + 1)))
+
+	ctx.font = `12px ${css('--sans')}`
+	const ly = top0 + 18 * lines.length + 22
+	pad.t = ly + (compact ? 17 : 0) + 20
+	const legend = [
+		[css('--ask'), `${tl('app.doneSells')} ${fmtU(d.sell.count)}${d.sell.median ? ` · ${tl('app.doneMedianShort')} ${fmtP(d.sell.median)}` : ''}`],
+		[css('--bid'), `${tl('app.doneBuys')} ${fmtU(d.buy.count)}${d.buy.median ? ` · ${tl('app.doneMedianShort')} ${fmtP(d.buy.median)}` : ''}`],
+	]
+	// En el teléfono, una línea para cada lado
+	let lx = pad.l
+	let lyy = ly
+	for (const [c, t] of legend) {
+		ctx.fillStyle = c
+		ctx.fillRect(lx, lyy - 9, 10, 10)
+		ctx.fillStyle = css('--text-2')
+		ctx.fillText(t, lx + 15, lyy)
+		if (compact) lyy += 17
+		else lx += ctx.measureText(t).width + 34
+	}
+
+	// Barras: ventas abajo y compras encima
+	const bars = []
+	for (let i = 0; i < n; i++) {
+		const s = d.sell.bins[i]
+		const b = d.buy.bins[i]
+		if (!s && !b) continue
+		const bx = pad.l + i * bw + 1
+		ctx.globalAlpha = 0.85
+		ctx.fillStyle = css('--ask')
+		ctx.fillRect(bx, y(s), bw - 2, height - pad.b - y(s))
+		ctx.fillStyle = css('--bid')
+		ctx.fillRect(bx, y(s + b), bw - 2, y(s) - y(s + b))
+		bars.push({ x0: pad.l + i * bw, x1: pad.l + (i + 1) * bw, from: lo + ((hi - lo) / n) * i, to: lo + ((hi - lo) / n) * (i + 1), s, b })
+	}
+	ctx.globalAlpha = 1
+	// La franja del 80 % del medio, suave por debajo
+	if (d.p10 != null && d.p90 != null) {
+		ctx.fillStyle = css('--accent-bg')
+		const a = Math.max(pad.l, x(d.p10))
+		const z = Math.min(width - pad.r, x(d.p90))
+		ctx.fillRect(a, height - pad.b + 2, Math.max(0, z - a), 4)
+	}
 	ctx.fillStyle = css('--muted')
 	ctx.textAlign = 'center'
 	for (let i = 0; i <= 4; i++) {
 		const v = lo + ((hi - lo) / 4) * i
-		ctx.fillText(fmtP(v), x(v), height - 8)
+		ctx.fillText(fmtP(v), Math.min(width - pad.r - 24, Math.max(pad.l + 24, x(v))), height - 8)
 	}
-	ctx.fillStyle = css('--accent')
-	bins.forEach((n, i) => {
-		if (!n) return
-		ctx.globalAlpha = 0.85
-		ctx.fillRect(pad.l + i * bw + 1, y(n), bw - 2, height - pad.b - y(n))
-	})
-	ctx.globalAlpha = 1
 
-	// Cada etiqueta en su fila para que no se pisen cuando las líneas caen juntas
 	const vline = (v, color, label, row) => {
 		if (v == null || v < lo || v > hi) return
-		const top = 10 + row * 13
+		const top = pad.t - 6 + row * 13
 		ctx.strokeStyle = color
 		ctx.setLineDash([4, 4])
 		ctx.beginPath()
@@ -1210,16 +1319,36 @@ function drawCompleted() {
 		ctx.setLineDash([])
 		ctx.fillStyle = color
 		ctx.textAlign = x(v) > width / 2 ? 'right' : 'left'
-		ctx.fillText(label, x(v) + (ctx.textAlign === 'right' ? -4 : 4), top)
+		ctx.fillText(label, x(v) + (ctx.textAlign === 'right' ? -4 : 4), top + 10)
 	}
-	const asks = filtered(state.book.ask.levels, 'ask')
-	const bids = filtered(state.book.bid.levels, 'bid')
-	vline(m, css('--text'), tl('app.lineMedian', { p: fmtP(m) }), 0)
+	const asks = filtered(state.book?.ask?.levels ?? [], 'ask')
+	const bids = filtered(state.book?.bid?.levels ?? [], 'bid')
+	vline(d.median, css('--text'), tl('app.lineMedian', { p: fmtP(d.median) }), 0)
 	vline(bids[0]?.price, css('--bid'), tl('app.lineBestBid', { p: fmtP(bids[0]?.price) }), 1)
 	vline(asks[0]?.price, css('--ask'), tl('app.lineBestAsk', { p: fmtP(asks[0]?.price) }), 2)
-	$('chartNote').textContent = tl('app.doneNote', { n: done.count, h: String(done.window_hours) })
-	$('chartNote').title = $('chartNote').textContent
+	doneView = { bars, top: pad.t, bottom: height - pad.b }
+	$('chartNote').textContent = ''
+	$('chartNote').title = ''
 }
+
+// Al pasar por una barra: su tramo de precio y cuántas ventas y compras
+function bindCompleted() {
+	const cv = $('completed')
+	const tip = $('tip')
+	cv.addEventListener('pointermove', (e) => {
+		if (!doneView) return void (tip.hidden = true)
+		const r = cv.getBoundingClientRect()
+		const px = e.clientX - r.left
+		const bar = doneView.bars.find((b) => px >= b.x0 && px < b.x1)
+		if (!bar) return void (tip.hidden = true)
+		tip.innerHTML = `<div><b>${fmtP(bar.from)} – ${fmtP(bar.to)}</b></div><div style="color:var(--ask)">${tl('app.doneSells')}: ${fmtU(bar.s)}</div><div style="color:var(--bid)">${tl('app.doneBuys')}: ${fmtU(bar.b)}</div>`
+		tip.hidden = false
+		tip.style.left = `${Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8)}px`
+		tip.style.top = `${Math.min(e.clientY + 14, window.innerHeight - tip.offsetHeight - 8)}px`
+	})
+	cv.addEventListener('pointerleave', () => (tip.hidden = true))
+}
+bindCompleted()
 
 // ── Ofertas ─────────────────────────────────────────────────────────────
 // Cada oferta del libro es una burbuja: su altura es el precio (ventas arriba, compras abajo), de izquierda a derecha
@@ -1921,6 +2050,8 @@ function showChart(name, quiet = false) {
 	for (const t of document.querySelectorAll('[data-chart]')) t.classList.toggle('active', t.dataset.chart === name)
 	$('chartTools').hidden = name !== 'history' && name !== 'candles'
 	$('rangeTabs').hidden = name !== 'history'
+	$('donePick').hidden = name !== 'completed'
+	$('donePick').open = false
 	$('frameTabs').hidden = name !== 'candles'
 	$('opsLegend').hidden = true
 	if (name !== 'history') $('volTags').innerHTML = ''
@@ -2227,6 +2358,26 @@ function bind() {
 			loadHistory()
 		})
 	}
+	// Rango de «Operaciones»: de 1 h a 24 h son del modo Pro
+	const paintDone = () => {
+		for (const o of document.querySelectorAll('[data-done]')) o.setAttribute('aria-checked', String(Number(o.dataset.done) === state.done))
+		// En el botón, el rango elegido sin la estrella
+		const cur = document.querySelector(`[data-done="${state.done}"]`)
+		$('donePickBtn').textContent = (cur?.textContent ?? '48 h').replace('★', '').trim()
+	}
+	// Se cierra al tocar fuera
+	document.addEventListener('click', (e) => $('donePick').open && !$('donePick').contains(e.target) && ($('donePick').open = false))
+	paintDone()
+	for (const t of document.querySelectorAll('[data-done]'))
+		t.addEventListener('click', () => {
+			const h = Number(t.dataset.done)
+			if (doneLocked(h)) return ($('donePick').open = false), typeof showPro === 'function' && showPro()
+			state.done = h
+			store.set('doneH', h)
+			$('donePick').open = false
+			paintDone()
+			drawCompleted()
+		})
 	for (const t of document.querySelectorAll('[data-frame]')) {
 		t.classList.toggle('active', t.dataset.frame === state.frame)
 		t.addEventListener('click', () => {

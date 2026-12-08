@@ -131,7 +131,7 @@
 				<div class="seg-tabs" role="tablist">
 					<button class="seg-tab active" data-chart="history" role="tab" data-i18n="html.chartHistory">Histórico</button>
 					<button class="seg-tab" data-chart="depth" role="tab" data-i18n="html.chartDepth">Profundidad</button>
-					<button class="seg-tab" data-chart="completed" role="tab" data-i18n="html.chartCompleted">Operaciones 48 h</button>
+					<button class="seg-tab" data-chart="completed" role="tab" data-i18n="html.chartCompleted">Operaciones</button>
 					<button class="seg-tab" data-chart="offers" role="tab" title="Modo Pro" data-i18n-title="html.helpPro" data-i18n="html.chartOffers">★ Ofertas</button>
 					<button class="seg-tab" data-chart="candles" role="tab" title="Modo Pro" data-i18n-title="html.helpPro" data-i18n="html.chartCandles">★ Velas</button>
 				</div>
@@ -152,6 +152,19 @@
 						<button class="seg-tab" data-frame="1d" role="tab" data-i18n="html.frame1d">1 día</button>
 					</div>
 				</div>
+				<!-- Rango de «Operaciones»: un botón arriba a la derecha que despliega los rangos (app.js) -->
+				<details class="done-pick" id="donePick" hidden>
+					<summary id="donePickBtn">48 h</summary>
+					<div class="done-menu" role="menu">
+						<button type="button" data-done="1" role="menuitemradio">★ 1 h</button>
+						<button type="button" data-done="6" role="menuitemradio">★ 6 h</button>
+						<button type="button" data-done="12" role="menuitemradio">★ 12 h</button>
+						<button type="button" data-done="24" role="menuitemradio">★ 24 h</button>
+						<button type="button" data-done="48" role="menuitemradio">48 h</button>
+						<button type="button" data-done="72" role="menuitemradio" data-i18n="html.done3d">3 días</button>
+						<button type="button" data-done="168" role="menuitemradio" data-i18n="html.doneWeek">1 semana</button>
+					</div>
+				</details>
 				<canvas id="depth" class="chart"></canvas>
 				<canvas id="offers" class="chart" hidden></canvas>
 				<canvas id="completed" class="chart" hidden></canvas>

@@ -13,6 +13,7 @@ import { GROWTH_CSS, GROWTH_JS, growthHtml, loadGrowth } from './growth.ts'
 import { collect, inCuba, isCoin, query, RANGES, withoutPro, type RatesData } from './rates.ts'
 import { RELAY_PREFIX, relay } from './relay.ts'
 import { clientIp, readWho, tokenPrint, whoCookie } from './session.ts'
+import { DONE_PRO_HOURS, isDoneHours, loadCompleted } from './completed.ts'
 import { shopCron, shopPages, shopWebhook, type ShopWebEnv } from './shop-web.ts'
 import { cleanupLog, hourKey, logUser } from './userlog.ts'
 import { accessOf, profileAccess, relayAccess } from './blocks.ts'
@@ -217,6 +218,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	if (url.pathname === '/data/live-move' && req.method === 'GET') return secure(await liveMove(req, url, env))
 	if (url.pathname === '/data/informal' && req.method === 'GET') return secure(await informal(url, env, ctx))
 	if (url.pathname === '/data/candles' && req.method === 'GET') return secure(await candles(url, env, ctx))
+	if (url.pathname === '/data/completed' && req.method === 'GET') return secure(await completed(url, env, ctx))
 	if (url.pathname === '/data/stocks' && req.method === 'GET') return secure(await stocks(url, ctx))
 	if (url.pathname === '/data/stocks/history' && req.method === 'GET') return secure(await stockHistory(url, ctx))
 	if (url.pathname === '/data/stocks/quote' && req.method === 'GET') return secure(await stockQuote(url, ctx))
@@ -693,6 +695,29 @@ async function platform(url: URL, env: Env, ctx: ExecutionContext) {
 // se le dan sin caché pública. `at`: la hora del servidor al leerlas
 const CANDLES_TTL_S = 60
 const CANDLES_LIVE_TTL_S = 10
+// «Operaciones» de 1 h a una semana, de nuestro historial del feed, ya resumidas. De 1 h a 24 h, con Pro.
+// Cada mercado y rango se guarda unos minutos en la caché del borde: todos ven lo mismo
+const DONE_TTL_S = 300
+async function completed(url: URL, env: Env, ctx: ExecutionContext) {
+	const coin = url.searchParams.get('coin')
+	const hours = Number(url.searchParams.get('h'))
+	if (!isCoin(coin) || !isDoneHours(hours)) return jsonError(400, 'coin o h inválidos')
+	if (DONE_PRO_HOURS.includes(hours) && !(await hasPro(env, url.searchParams.get('l')))) return jsonError(403, 'Este rango es del modo Pro')
+	const key = new Request(`${url.origin}/data/completed?coin=${coin}&h=${hours}`)
+	const hit = await caches.default.match(key)
+	if (hit) return fromCache(hit, 'private, no-store')
+	let data
+	try {
+		data = await loadCompleted(env.DB, coin, hours)
+	} catch (err) {
+		console.error(`/data/completed: ${(err as Error).message}`)
+		return jsonError(503, 'Las operaciones no están disponibles ahora mismo')
+	}
+	const body = JSON.stringify(data)
+	ctx.waitUntil(caches.default.put(key, new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': `public, max-age=${DONE_TTL_S}` } })))
+	return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' } })
+}
+
 async function candles(url: URL, env: Env, ctx: ExecutionContext) {
 	const coin = url.searchParams.get('coin')
 	const tf = url.searchParams.get('tf')
