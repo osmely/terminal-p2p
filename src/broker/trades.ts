@@ -208,9 +208,24 @@ export function orderTrades(o: P2POffer, meUuid: string): Trade[] {
 // Los datos de pago llegan como objeto o como lista según la ruta
 export function paymentDetails(d: P2POffer['details']): { name: string; value: string }[] {
 	if (!d) return []
-	if (Array.isArray(d)) return d.filter((x) => x && x.value)
 	// Los campos que se dejaron vacíos al publicar (QvaPay los devuelve igual) no se enseñan
-	return Object.entries(d)
-		.map(([name, value]) => ({ name, value: String(value ?? '') }))
-		.filter((x) => x.value.trim())
+	const list = Array.isArray(d)
+		? d.filter((x) => x && x.value)
+		: Object.entries(d)
+				.map(([name, value]) => ({ name, value: String(value ?? '') }))
+				.filter((x) => x.value.trim())
+	return provinceFirst(list)
+}
+
+// Efectivo: QvaPay manda el municipio antes que la provincia; se enseña de lo general a lo concreto (provincia, municipio)
+export function provinceFirst<T extends { name: string }>(list: T[]): T[] {
+	const isMuni = (x: T) => /munic/i.test(x.name)
+	const isProv = (x: T) => /provinc/i.test(x.name)
+	const m = list.findIndex(isMuni)
+	const p = list.findIndex(isProv)
+	if (m < 0 || p < 0 || p < m) return list
+	const out = [...list]
+	const [prov] = out.splice(p, 1)
+	out.splice(m, 0, prov)
+	return out
 }

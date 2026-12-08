@@ -66,7 +66,7 @@ const state = {
 	marketsClosed: store.get('marketsClosed', false),
 	// Lo que enseña la columna de mercados: los del P2P ('p2p') o las acciones de QvaPay ('stocks', stocks.js)
 	marketKind: store.get('marketKind', 'p2p'),
-	filters: { vip: true, outlier: true, take: false, ops: 0, usd: 0, ageH: 0, bank: '', ...store.get('filters', {}) },
+	filters: { vip: true, outlier: true, take: false, ops: 0, usd: 0, ageH: 0, bank: '', prov: '', muni: '', ...store.get('filters', {}) },
 	book: null,
 	history: [],
 	overview: [],
@@ -145,6 +145,9 @@ async function loadPlatform() {
 // oferta tuya), ese filtro no aplica
 // Las tarjetas de CUP, MLC y Tropical son de un banco (QvaPay lo dice en cada oferta): se ve en el libro y se puede filtrar
 const BANK_MARKETS = new Set(['BANK_CUP', 'BANK_MLC', 'BANDECPREPAGO'])
+// Efectivo: QvaPay dice dónde es la entrega (provincia y municipio)
+const CASH_MARKETS = new Set(['CUPCASH', 'USDCASH', 'EURCASH'])
+const placeText = (pl) => (pl ? (pl.muni ? `${pl.muni}, ${pl.prov}` : pl.prov) : '')
 const BANK_NAMES = { BANDEC: 'BANDEC', BPA: 'BPA', METROPOLITANO: 'Metropolitano' }
 const bankName = (b) => BANK_NAMES[b] ?? b
 const bankShort = (b) => (b === 'METROPOLITANO' ? 'METRO' : b)
@@ -152,6 +155,9 @@ const bankShort = (b) => (b === 'METROPOLITANO' ? 'METRO' : b)
 function filtered(levels, side) {
 	const f = state.filters
 	const bank = f.bank && BANK_MARKETS.has(state.coin) ? f.bank : ''
+	// Por lugar: solo las de ese lugar (las que no dicen dónde, no)
+	const prov = f.prov && CASH_MARKETS.has(state.coin) ? f.prov : ''
+	const muni = prov ? f.muni : ''
 	const take = f.take && side && typeof canTake === 'function'
 	// Antigüedad medida contra el reloj del servidor, no el del navegador
 	const now = state.book?.serverTime ?? Date.now()
@@ -164,6 +170,7 @@ function filtered(levels, side) {
 			l.usd >= f.usd &&
 			(l.updatedAt == null || now - l.updatedAt <= maxAge) &&
 			(!bank || l.bank === bank) &&
+			(!prov || (l.place?.prov === prov && (!muni || l.place.muni === muni))) &&
 			(!take || canTake(l, side)),
 	)
 }
@@ -481,6 +488,7 @@ function render() {
 	}
 	$('pairSub').textContent = tl('app.pairSub', { unit: meta.unit })
 	$('fBankRow').hidden = !BANK_MARKETS.has(state.coin)
+	paintPlaceFilter(b)
 	if (window.TPStocks?.on) window.TPStocks.pair()
 	if (!b) {
 		$('asks').innerHTML = $('bids').innerHTML = `<div class="empty">${tl('app.loading')}</div>`
@@ -703,10 +711,17 @@ function usdCell(l) {
 function levelRow(l, side, cum, maxCum) {
 	const color = side === 'ask' ? 'var(--ask-bg)' : 'var(--bid-bg)'
 	const w = maxCum ? Math.max(2, (cum / maxCum) * 100) : 0
-	const flags = [l.promoted ? '★' : '', l.kind === 'flexible' ? '↔' : '', l.requirements ? '🔒' : '', l.vipOnly ? '👑' : '', l.outlier ? '⚠️' : '', l.message ? '💬' : '']
+	const flags = [l.promoted ? '★' : '', l.requirements ? '🔒' : '', l.vipOnly ? '👑' : '', l.outlier ? '⚠️' : '', l.message ? '💬' : '']
 		.filter(Boolean)
 		.join('')
 	const bank = l.bank ? `<span class="bank-tag" title="${tl('app.tipBank', { bank: esc(bankName(l.bank)) })}">${esc(bankShort(l.bank))}</span>` : ''
+	// Efectivo: dónde es la entrega, en una segunda línea debajo del nombre («Playa, La Habana»)
+	const cash = CASH_MARKETS.has(state.coin)
+	const place = cash
+		? l.place
+			? `<span class="place-line" title="${esc(placeText(l.place))}">📍 ${esc(placeText(l.place))}</span>`
+			: `<span class="place-line none">📍 ${tl('app.noPlaceShort')}</span>`
+		: ''
 	// Tus propias ofertas se marcan en el libro (broker.js sabe quién eres)
 	const mine = typeof myUsername === 'function' && myUsername() === l.user
 	const medal = rankMedal(l.user)
@@ -714,10 +729,10 @@ function levelRow(l, side, cum, maxCum) {
 	// Tomada y soltada varias veces: rayas amarillas en la fila y la marca aparte, que se vea
 	const reop = (l.reopens ?? 0) >= REOPEN_MARK
 	const reopTag = reop ? `<span class="reop-tag" title="${esc(tl('app.tipReopens', { n: String(l.reopens) }))}">↺${l.reopens}</span>` : ''
-	return `<div class="lvl ${l.outlier || (l.vipOnly && !vipMe()) ? 'dim' : ''} ${mine ? 'mine' : ''} ${reop ? 'reop' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
+	return `<div class="lvl${cash ? ' tall' : ''} ${l.outlier || (l.vipOnly && !vipMe()) ? 'dim' : ''} ${mine ? 'mine' : ''} ${reop ? 'reop' : ''} ${mark?.cls ?? ''}" data-uuid="${l.uuid}" data-side="${side}"
 		style="${mark?.style ?? ''}background-image:linear-gradient(to left, ${color} ${w}%, transparent ${w}%)">
 		<span class="p">${fmtP(l.price)}</span>${usdCell(l)}<span class="c">${fmtU(cum)}</span>
-		<span class="who">${reopTag}${mine ? `<b class="you">${tl('app.you')}</b>` : ''}${medal}<em${l.user === '—' ? ' class="anon"' : `${mine ? '' : onlineAttr(l.user)}${!mine && onlineCls(l.user) ? ` class="${onlineCls(l.user).trim()}"` : ''} title="${tl('app.seeProfileOf', { user: esc(l.user) })}"`}>${esc(l.user)}</em>${isPlatform(l.user) ? ` <span class="plat" title="${tl('app.platTitle')}">🏦</span>` : ''} ${l.ops}${bank}${flags ? `<span class="flag">${flags}</span>` : ''}</span></div>`
+		<span class="who${cash ? ' two' : ''}">${cash ? '<span class="who-main">' : ''}${reopTag}${mine ? `<b class="you">${tl('app.you')}</b>` : ''}${medal}<em${l.user === '—' ? ' class="anon"' : `${mine ? '' : onlineAttr(l.user)}${!mine && onlineCls(l.user) ? ` class="${onlineCls(l.user).trim()}"` : ''} title="${tl('app.seeProfileOf', { user: esc(l.user) })}"`}>${esc(l.user)}</em>${isPlatform(l.user) ? ` <span class="plat" title="${tl('app.platTitle')}">🏦</span>` : ''} ${l.ops}${bank}${flags ? `<span class="flag">${flags}</span>` : ''}${cash ? `</span>${place}` : ''}</span></div>`
 }
 
 // ── Libro agrupado por rangos de precio ───────────────────────────────
@@ -2176,6 +2191,7 @@ function tooltip(l, side, sheet = false) {
 		: null
 	return [
 		`<div>${tl(side === 'ask' ? 'app.tipAsk' : 'app.tipBid', { price: fmtP(l.price), unit, usd: fmtU(l.usd) })}</div>`,
+		l.place ? `<div>📍 ${esc(placeText(l.place))}</div>` : CASH_MARKETS.has(state.coin) ? `<div class="muted">📍 ${tl('app.noPlace')}</div>` : '',
 		l.kind === 'flexible' ? `<div>${tl('app.tipRange', { min: fmtU(l.orderMin ?? 0), max: fmtU(l.orderMax ?? l.usd) })}</div>` : `<div>${tl('app.tipFixed')}</div>`,
 		`<div>${l.user === '—' ? '' : `@${esc(l.user)} · `}${tl('app.tipOps', { n: String(l.ops) })} · ${l.rating ? `⭐ ${l.rating.toFixed(2)}` : tl('app.noRatings')}</div>`,
 		`<div>${[l.kyc ? 'KYC ✓' : tl('app.noKyc'), l.vip ? 'VIP' : '', l.gold ? 'GOLD' : ''].filter(Boolean).join(' · ')}</div>`,
@@ -2234,7 +2250,7 @@ function renderTakeHint() {
 
 function renderFilterCount() {
 	const f = state.filters
-	const n = [!f.vip, !f.outlier, f.take, f.ops > 0, f.usd > 0, f.ageH > 0, !!f.bank && BANK_MARKETS.has(state.coin)].filter(Boolean).length
+	const n = [!f.vip, !f.outlier, f.take, f.ops > 0, f.usd > 0, f.ageH > 0, !!f.bank && BANK_MARKETS.has(state.coin), !!f.prov && CASH_MARKETS.has(state.coin)].filter(Boolean).length
 	$('filterCount').hidden = !n
 	$('filterCount').textContent = String(n)
 }
@@ -2389,6 +2405,24 @@ function bind() {
 			loadCandles()
 		})
 	}
+	// Los botones de periodo (Histórico y Velas): en el botón, el elegido; se cierran al elegir o al tocar fuera
+	const paintPicks = () => {
+		for (const d of document.querySelectorAll('#rangeTabs, #frameTabs')) {
+			const cur = d.querySelector('.pick-menu .active')
+			d.querySelector('summary').textContent = cur?.textContent.trim() ?? ''
+		}
+	}
+	paintPicks()
+	for (const d of document.querySelectorAll('#rangeTabs, #frameTabs'))
+		d.querySelector('.pick-menu').addEventListener('click', (e) => {
+			if (!e.target.closest('button')) return
+			d.open = false
+			setTimeout(paintPicks)
+		})
+	document.addEventListener('click', (e) => {
+		for (const d of document.querySelectorAll('.chart-pick[open]')) if (!d.contains(e.target)) d.open = false
+	})
+	window.addEventListener('tp:lang', paintPicks)
 	for (const t of document.querySelectorAll('[data-pane]'))
 		t.addEventListener('click', () => {
 			for (const o of document.querySelectorAll('[data-pane]')) {
@@ -2474,18 +2508,23 @@ function bind() {
 			usd: Number($('fUsd').value),
 			ageH: Number($('fAge').value),
 			bank: $('fBank').value,
+			prov: $('fProv').value,
+			// Otro municipio solo si sigue siendo de la misma provincia
+			muni: $('fProv').value && $('fProv').value === state.filters.prov ? $('fMuni').value : '',
 		}
 		store.set('filters', state.filters)
 		renderFilterCount()
 		render()
 	}
-	for (const id of ['fVip', 'fOutlier', 'fTake', 'fOps', 'fUsd', 'fAge', 'fBank']) $(id).addEventListener('change', onFilter)
+	for (const id of ['fVip', 'fOutlier', 'fTake', 'fOps', 'fUsd', 'fAge', 'fBank', 'fProv', 'fMuni']) $(id).addEventListener('change', onFilter)
 	$('filterReset').addEventListener('click', () => {
 		$('fVip').checked = true
 		$('fOutlier').checked = true
 		$('fTake').checked = false
 		$('fOps').value = $('fUsd').value = $('fAge').value = '0'
 		$('fBank').value = ''
+		$('fProv').value = ''
+		$('fMuni').value = ''
 		onFilter()
 	})
 	renderFilterCount()
@@ -2702,4 +2741,32 @@ function showThemes() {
 			<div class="look-side"><h4 class="look-h">${tl('theme.custom')}</h4>${custom}</div>
 		</div>
 		</div>`)
+}
+
+// Filtro por lugar (efectivo): las provincias de las ofertas del libro, de más a menos ofertas, y los municipios de la
+// elegida. La elegida se queda en la lista aunque ahora no haya ofertas de allí
+function paintPlaceFilter(b) {
+	const cash = CASH_MARKETS.has(state.coin)
+	$('fPlaceRow').hidden = !cash
+	if (!cash || !b) return
+	const count = (key) => {
+		const m = new Map()
+		for (const l of [...(b.ask?.levels ?? []), ...(b.bid?.levels ?? [])]) {
+			const k = key(l)
+			if (k) m.set(k, (m.get(k) ?? 0) + 1)
+		}
+		return m
+	}
+	const f = state.filters
+	const opts = (sel, map, chosen, anyKey) => {
+		if (chosen && !map.has(chosen)) map.set(chosen, 0)
+		const html = `<option value="">${tl(anyKey)}</option>${[...map].sort((a, c) => c[1] - a[1] || a[0].localeCompare(c[0])).map(([k, n]) => `<option value="${esc(k)}"${k === chosen ? ' selected' : ''}>${esc(k)} (${n})</option>`).join('')}`
+		if (sel.dataset.html !== html) {
+			sel.innerHTML = html
+			sel.dataset.html = html
+		}
+	}
+	opts($('fProv'), count((l) => l.place?.prov), f.prov, 'html.anyPlace')
+	$('fMuni').hidden = !f.prov
+	if (f.prov) opts($('fMuni'), count((l) => (l.place?.prov === f.prov ? l.place.muni : null)), f.muni, 'html.anyMuni')
 }

@@ -19,6 +19,7 @@
 	<script src="/resize.js" defer></script>
 	<script src="/numfield.js" defer></script>
 	<script src="/app.js" defer></script>
+	<script src="/cuba-munis.js" defer></script>
 	<script src="/broker.js" defer></script>
 	<script src="/push.js" defer></script>
 	<script src="/share.js" defer></script>
@@ -139,23 +140,30 @@
 			</div>
 			<div class="chart-wrap">
 				<div class="chart-tools" id="chartTools" hidden>
-					<div class="seg-tabs range-tabs" id="rangeTabs" role="tablist">
-						<button class="seg-tab" data-range="7" role="tab" data-i18n="html.range7">7 días</button>
-						<button class="seg-tab" data-range="30" role="tab" data-i18n="html.range30">30 días</button>
-						<button class="seg-tab" data-range="365" role="tab" data-i18n="html.range365">1 año</button>
-						<button class="seg-tab" data-range="3650" role="tab" title="Desde 2020 con la referencia del mercado informal de elTOQUE" data-i18n-title="html.rangeAllTitle" data-i18n="html.rangeAll">Todo</button>
-					</div>
-					<div class="seg-tabs range-tabs" id="frameTabs" role="tablist" hidden>
-						<button class="seg-tab" data-frame="15m" role="tab">15 min</button>
-						<button class="seg-tab" data-frame="1h" role="tab">1 h</button>
-						<button class="seg-tab" data-frame="4h" role="tab">4 h</button>
-						<button class="seg-tab" data-frame="1d" role="tab" data-i18n="html.frame1d">1 día</button>
-					</div>
+					<!-- Periodo del Histórico y de las Velas: un botón que despliega las opciones (app.js) -->
+					<details class="chart-pick" id="rangeTabs">
+						<summary></summary>
+						<div class="pick-menu" role="menu">
+							<button type="button" class="seg-tab" data-range="7" role="menuitemradio" data-i18n="html.range7">7 días</button>
+							<button type="button" class="seg-tab" data-range="30" role="menuitemradio" data-i18n="html.range30">30 días</button>
+							<button type="button" class="seg-tab" data-range="365" role="menuitemradio" data-i18n="html.range365">1 año</button>
+							<button type="button" class="seg-tab" data-range="3650" role="menuitemradio" title="Desde 2020 con la referencia del mercado informal de elTOQUE" data-i18n-title="html.rangeAllTitle" data-i18n="html.rangeAll">Todo</button>
+						</div>
+					</details>
+					<details class="chart-pick" id="frameTabs" hidden>
+						<summary></summary>
+						<div class="pick-menu" role="menu">
+							<button type="button" class="seg-tab" data-frame="15m" role="menuitemradio">15 min</button>
+							<button type="button" class="seg-tab" data-frame="1h" role="menuitemradio">1 h</button>
+							<button type="button" class="seg-tab" data-frame="4h" role="menuitemradio">4 h</button>
+							<button type="button" class="seg-tab" data-frame="1d" role="menuitemradio" data-i18n="html.frame1d">1 día</button>
+						</div>
+					</details>
 				</div>
 				<!-- Rango de «Operaciones»: un botón arriba a la derecha que despliega los rangos (app.js) -->
-				<details class="done-pick" id="donePick" hidden>
+				<details class="chart-pick done-pick" id="donePick" hidden>
 					<summary id="donePickBtn">48 h</summary>
-					<div class="done-menu" role="menu">
+					<div class="pick-menu done-menu" role="menu">
 						<button type="button" data-done="1" role="menuitemradio">★ 1 h</button>
 						<button type="button" data-done="6" role="menuitemradio">★ 6 h</button>
 						<button type="button" data-done="12" role="menuitemradio">★ 12 h</button>
@@ -220,6 +228,11 @@
 								<option value="BPA">BPA</option>
 								<option value="METROPOLITANO">Metropolitano</option>
 							</select>
+						</label>
+						<!-- Efectivo: dónde es la entrega. Las provincias y municipios salen de las ofertas del libro -->
+						<label class="field" id="fPlaceRow" hidden><span data-i18n="html.fPlace">Lugar de la entrega</span>
+							<select class="input" id="fProv"><option value="" data-i18n="html.anyPlace">Toda Cuba</option></select>
+							<select class="input" id="fMuni" hidden><option value="" data-i18n="html.anyMuni">Todos los municipios</option></select>
 						</label>
 						<label class="field"><span data-i18n="html.fUsd">Monto mínimo</span>
 							<select class="input" id="fUsd">

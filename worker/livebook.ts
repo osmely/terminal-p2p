@@ -5,7 +5,7 @@
 // las mismas de los cobros de Pro). Sin feed (o si se corta), esas credenciales leen el libro cada pocos segundos.
 // Solo ofertas públicas del mercado: nada de ningún usuario del terminal pasa por aquí
 
-import { bankOf, COINS, isOutlier, toLevel, type Level } from '../src/terminal/market.ts'
+import { bankOf, COINS, isOutlier, placeOf, toLevel, type Level, type Place } from '../src/terminal/market.ts'
 import { num, type P2POffer } from '../src/qvapay/types.ts'
 import { hex, hmac } from './crypto.ts'
 import { inCuba, type D1 } from './rates.ts'
@@ -155,6 +155,8 @@ export interface LiveOffer {
 	// La nota pública (solo la trae el listado, no el aviso en vivo)
 	message?: string
 	bank?: string
+	// Efectivo: dónde es la entrega (solo la trae el listado, como la nota)
+	place?: Place
 	createdAt: number
 	updatedAt: number
 }
@@ -317,6 +319,7 @@ export class Book {
 				requirements: d.requirements && Object.keys(d.requirements).length ? d.requirements : null,
 				message: had?.message,
 				bank: had?.bank,
+				place: had?.place,
 				createdAt: had?.createdAt ?? at,
 				updatedAt: at,
 			}
@@ -449,7 +452,9 @@ export class Book {
 			const at = ts(o.updated_at) || ts(o.created_at) || now
 			const message = o.message === undefined ? had?.message : o.message?.trim() || undefined
 			const bank = o.bank === undefined ? had?.bank : bankOf(o.bank)
-			if (had && (had.updatedAt > at || (had.updatedAt === at && had.usd === usd && had.message === message && had.bank === bank))) continue
+			const place = o.place_detail === undefined ? had?.place : placeOf(o.place_detail)
+			const samePlace = JSON.stringify(had?.place ?? null) === JSON.stringify(place ?? null)
+			if (had && (had.updatedAt > at || (had.updatedAt === at && had.usd === usd && had.message === message && had.bank === bank && samePlace))) continue
 			this.changed.add(o.uuid)
 			this.offers.set(o.uuid, {
 				uuid: o.uuid,
@@ -466,6 +471,7 @@ export class Book {
 				requirements: o.requirements && Object.keys(o.requirements).length ? o.requirements : null,
 				message,
 				bank,
+				place,
 				createdAt: ts(o.created_at) || had?.createdAt || at,
 				updatedAt: at,
 			})
@@ -558,6 +564,7 @@ export class Book {
 				requirements: o.requirements ?? undefined,
 				message: o.message,
 				bank: o.bank,
+				place_detail: o.place ? { province: o.place.prov, municipality: o.place.muni } : null,
 				created_at: new Date(o.createdAt).toISOString(),
 				updated_at: new Date(o.updatedAt).toISOString(),
 				status: 'open',

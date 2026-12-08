@@ -47,6 +47,18 @@ export type Tick = (typeof BASE_COINS)[number]['tick'] | (typeof STAGING_COINS)[
 // logo: el icono de QvaPay (media.qvapay.com/coins/<logo>.svg); net: la red, para distinguir mercados con el mismo icono
 export const COINS: readonly { tick: Tick; name: string; unit: string; logo: string; net?: string }[] = IS_STAGING ? [...BASE_COINS, ...STAGING_COINS] : BASE_COINS
 
+// Efectivo: provincia y municipio de la entrega (de place_detail de QvaPay), si los dijo y se reconocieron
+export interface Place {
+	prov: string
+	muni: string | null
+}
+export const placeOf = (d: { province?: string | null; municipality?: string | null } | null | undefined): Place | undefined => {
+	const prov = String(d?.province ?? '').trim().slice(0, 40)
+	if (!prov) return undefined
+	const muni = String(d?.municipality ?? '').trim().slice(0, 40)
+	return { prov, muni: muni && muni !== prov ? muni : null }
+}
+
 export interface Level {
 	uuid: string
 	price: number
@@ -72,6 +84,8 @@ export interface Level {
 	createdAt: number | null
 	updatedAt: number | null
 	promoted: boolean
+	// Efectivo: dónde es la entrega
+	place?: Place
 	// A más de OUTLIER_PCT de la referencia: casi siempre un error de tipeo
 	outlier: boolean
 	// La nota pública del anunciante (solo la ponen las cuentas GOLD): en efectivo, casi siempre el lugar
@@ -576,6 +590,7 @@ export function toLevel(o: P2POffer, promoted: boolean, ref: number | null): Lev
 		outlier: isOutlier(price, ref, o.type === 'sell' ? 'ask' : 'bid'),
 		...(o.message?.trim() ? { message: o.message.trim() } : {}),
 		...(bankOf(o.bank) ? { bank: bankOf(o.bank) } : {}),
+		...(placeOf(o.place_detail) ? { place: placeOf(o.place_detail) } : {}),
 	}
 }
 

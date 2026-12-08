@@ -128,6 +128,51 @@ const unitOf = (tick) =>
 	(state.book?.coin?.tick === tick ? state.book.coin.unit : (OTHER_UNIT[tick] ?? String(tick ?? '').match(CRYPTO_UNIT)?.[1] ?? String(tick ?? '')))
 const nameOf = (tick) => TPI18N.coin(tick, state.overview.find((c) => c.tick === tick)?.name ?? tick)
 
+// Efectivo: QvaPay pide «Municipio» (texto libre) y «Provincia», cuya lista es la de su servicio de retiro (CUP: solo
+// La Habana; USD: La Habana y «Santa Clara»), no la del P2P. El lugar de la oferta solo se reconoce si coincide con las
+// listas oficiales: aquí la provincia pasa a ser la lista oficial completa (las 16), va antes que el municipio, y el
+// municipio es una lista con los de esa provincia (cuba-munis.js). Lo guardado se respeta si está en la lista
+const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+// «Santa Clara» (lo que da QvaPay para USD) es la capital de Villa Clara
+const PROV_ALIAS = { 'santa clara': 'Villa Clara', habana: 'La Habana', 'ciudad de la habana': 'La Habana', 'isla de pinos': 'Isla de la Juventud' }
+function cubaPlaceFields(box, attr) {
+	if (!box || !window.CU_MUNIS) return
+	const els = [...box.querySelectorAll(`[${attr}]`)]
+	const tag = (el) => plain(`${el.dataset.label ?? ''} ${el.closest('label')?.textContent ?? ''} ${el.getAttribute(attr)}`)
+	const provEl = els.find((el) => tag(el).includes('provinc'))
+	const muniEl = els.find((el) => tag(el).includes('municip'))
+	if (!provEl || !muniEl) return
+	const provs = Object.keys(window.CU_MUNIS)
+	const provOf = (v) => provs.find((p) => plain(p) === plain(v)) ?? PROV_ALIAS[plain(v)] ?? ''
+	// Una lista con los mismos atributos que el campo que reemplaza (así se lee y se guarda igual)
+	const toSelect = (el) => {
+		const sel = document.createElement('select')
+		for (const a of el.attributes) if (!['value', 'placeholder', 'autocomplete', 'inputmode'].includes(a.name)) sel.setAttribute(a.name, a.value)
+		el.replaceWith(sel)
+		return sel
+	}
+	const savedProv = provOf(provEl.value)
+	const savedMuni = muniEl.value
+	const prov = toSelect(provEl)
+	prov.innerHTML = `<option value="">${tl('broker.pickProv')}</option>${provs.map((p) => `<option${p === savedProv ? ' selected' : ''}>${esc(p)}</option>`).join('')}`
+	const muni = toSelect(muniEl)
+	const fill = (want) => {
+		const list = window.CU_MUNIS[prov.value] ?? []
+		const keep = list.find((m) => plain(m) === plain(want)) ?? ''
+		muni.innerHTML = `<option value="">${tl(prov.value ? 'broker.pickMuni' : 'broker.pickProvFirst')}</option>${list.map((m) => `<option${m === keep ? ' selected' : ''}>${esc(m)}</option>`).join('')}`
+		muni.disabled = !prov.value
+	}
+	fill(savedMuni)
+	// La provincia, antes que el municipio
+	const provLabel = prov.closest('label')
+	const muniLabel = muni.closest('label')
+	if (provLabel && muniLabel && provLabel !== muniLabel) muniLabel.before(provLabel)
+	prov.addEventListener('change', () => {
+		fill('')
+		muni.dispatchEvent(new Event('input', { bubbles: true }))
+	})
+}
+
 // ── Modal ─────────────────────────────────────────────────────────────
 let onModalClose = null
 // Mientras se ejecuta una orden inteligente la ventana no se cierra ni se sustituye: lo que pase debe verse
@@ -1609,6 +1654,7 @@ async function showCreateOffer(preset = null) {
 					})
 					.join('')
 			: `<p class="notice warn">${tl('broker.fieldsFail')}</p>`
+		cubaPlaceFields($('ofDetails'), 'data-detail')
 		renderSaved()
 	}
 	// Lo que guardaste en QvaPay para este mercado (tarjetas, cuentas): un toque y se rellena el campo
@@ -2801,6 +2847,7 @@ async function showSwap(mode) {
 					})
 					.join('')
 			: `<p class="notice warn">${tl('broker.fieldsFailReopen')}</p>`
+		cubaPlaceFields($('swDetails'), 'data-sw-detail')
 		for (const i of $('swDetails').querySelectorAll('[data-sw-detail]')) i.addEventListener('input', render)
 		savedMethodChips($('swMethods'), sw.methods, sw.coin, () => [...$('swDetails').querySelectorAll('[data-sw-detail]')], (el) => el.dataset.swDetail)
 		window.TPNum?.markAll($('swDetails'))

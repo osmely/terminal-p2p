@@ -52,6 +52,10 @@ export interface P2POffer {
 	message?: string | null
 	// El banco de la tarjeta (CUP, MLC y Tropical): BANDEC, BPA o METROPOLITANO
 	bank?: string | null
+	// Efectivo (CUP, USD y EUR): dónde es la entrega, de lo que puso quien publica cotejado con las listas oficiales.
+	// place: «Playa, La Habana» (o solo la provincia); null si no es efectivo o no se reconoció
+	place?: string | null
+	place_detail?: { province_code?: string | null; province?: string | null; municipality?: string | null } | null
 	offer_kind?: 'fixed' | 'flexible'
 	available_amount?: Num | null
 	reserved_amount?: Num | null

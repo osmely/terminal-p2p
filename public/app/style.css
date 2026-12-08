@@ -552,14 +552,17 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 /* ══ Gráficos ═════════════════════════════════════════════════════════ */
 .chart-wrap { position: relative; flex: 1; min-height: 0; padding: 8px; }
 .done-pick { position: absolute; top: 12px; right: 14px; z-index: 4; }
-.done-pick summary { list-style: none; cursor: pointer; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font: 600 13px var(--sans); white-space: nowrap; }
-.done-pick summary::-webkit-details-marker { display: none; }
-.done-pick summary::after { content: ' ▾'; color: var(--muted); }
-.done-pick[open] summary::after { content: ' ▴'; }
-.done-menu { position: absolute; right: 0; top: calc(100% + 4px); display: flex; flex-direction: column; min-width: 120px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); box-shadow: var(--shadow); }
-.done-menu button { padding: 8px 10px; border: 0; border-radius: 5px; background: none; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; white-space: nowrap; }
-.done-menu button:hover { background: var(--surface-3); }
-.done-menu button[aria-checked='true'] { color: var(--accent); font-weight: 600; }
+/* Botón de periodo que despliega las opciones (Operaciones, Histórico, Velas) */
+.chart-pick { position: relative; }
+.chart-pick summary { list-style: none; cursor: pointer; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font: 600 13px var(--sans); white-space: nowrap; }
+.chart-pick summary::-webkit-details-marker { display: none; }
+.chart-pick summary::after { content: ' ▾'; color: var(--muted); }
+.chart-pick[open] summary::after { content: ' ▴'; }
+.pick-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; min-width: 120px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); box-shadow: var(--shadow); }
+.done-pick .pick-menu { left: auto; right: 0; }
+.pick-menu button { padding: 8px 10px; border: 0; border-radius: 5px; background: none; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; white-space: nowrap; }
+.pick-menu button:hover { background: var(--surface-3); }
+.pick-menu button.active, .pick-menu button[aria-checked='true'] { color: var(--accent); font-weight: 600; background: none; }
 .chart-tools { position: absolute; top: 14px; left: 16px; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 90px); }
 /* Leyenda de las barras de operaciones por día, sobre la franja de abajo del histórico */
 .ops-legend { position: absolute; left: 16px; top: 54px; z-index: 3; max-width: calc(100% - 90px); padding: 3px 8px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 85%, transparent); font-size: 11.5px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1553,6 +1556,13 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 .hist-scroll { max-height: max(320px, calc(100dvh - 330px)); overflow-y: auto; overscroll-behavior: contain; }
 
 /* El banco de la tarjeta en el libro (CUP, MLC y Tropical) */
+.lvl.tall { height: 36px; }
+.lvl .who.two { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-width: 0; line-height: 1.2; }
+.lvl .who.two .who-main { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.lvl .who.two .who-main em { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lvl .place-line { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10.5px var(--sans); color: var(--text-2); }
+.lvl .place-line.none { color: var(--muted); }
+#fPlaceRow select + select { margin-top: 6px; }
 .lvl .bank-tag { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line-strong); font: 600 9.5px var(--sans); letter-spacing: 0.02em; color: var(--text-2); vertical-align: 1px; }
 /* «Mi cuenta» → ★ Avisos → ntfy: los pasos para suscribirse */
 .ntfy-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
