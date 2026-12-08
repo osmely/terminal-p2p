@@ -843,7 +843,12 @@ function renderDetail(t) {
 	const clock = t.expiresAt ? `<span class="countdown" data-expires="${esc(t.expiresAt)}"></span>` : ''
 	// Si compro tomando una venta ajena, pago a los datos del creador
 	const payTo = payer && !t.isOwner ? t.ownerDetails : []
-	const needSendDetails = !payer && !t.isOwner && status === 'processing'
+	// Si vendo tomando una compra ajena, también veo los datos que puso su creador (en efectivo: dónde y con quién es la
+	// entrega), como en QvaPay
+	const theirData = !payer && !t.isOwner ? (t.ownerDetails ?? []) : []
+	const cash = typeof CASH_MARKETS !== 'undefined' && CASH_MARKETS.has(t.coin)
+	// En efectivo no hay cuenta a la que transferir: no se piden tus datos de pago
+	const needSendDetails = !payer && !t.isOwner && status === 'processing' && !cash
 
 	let action = ''
 	// La oferta volvió a estar publicada y no es tuya: ya no participas en ella
@@ -921,7 +926,11 @@ function renderDetail(t) {
 				? `<div><p class="hint">${tl('broker.payDataOf', { user: esc(t.counterparty) })}</p><div class="kv">${payTo
 						.map((x) => `<span>${esc(x.name)}</span><b>${esc(x.value)}</b>${copyBtn(x.value, x.name)}`)
 						.join('')}<span>${tl('broker.amount')}</span><b>${fmtM(t.coinAmount)} ${unit}</b>${copyBtn(t.coinAmount, tl('broker.theAmount'))}</div></div>`
-				: ''
+				: theirData.length
+					? `<div><p class="hint">${tl(cash ? 'broker.deliveryDataOf' : 'broker.dataOf', { user: esc(t.counterparty) })}</p><div class="kv">${theirData
+							.map((x) => `<span>${esc(x.name)}</span><b>${esc(x.value)}</b>${copyBtn(x.value, x.name)}`)
+							.join('')}</div></div>`
+					: ''
 		}
 		${action}
 		${t.parts || (status === 'processing' && payer) ? '' : '<div id="proofs" class="proofs"></div>'}
@@ -2308,7 +2317,7 @@ function renderTake(uuid, side, l, coin, preset) {
 			${typeof CASH_MARKETS !== 'undefined' && CASH_MARKETS.has(coin) ? `<span>${tl('broker.kvPlace')}</span><b>📍 ${l.place ? esc(placeText(l.place)) : tl('app.noPlaceShort')}</b><span></span>` : ''}
 			<span>${tl('broker.kvPay')}</span><b id="tkPay"></b><span></span>
 			<span>${tl('broker.kvReceive')}</span><b id="tkGet"></b><span></span>
-			<span id="tkFeeK">${tl('broker.kvFee')}</span><b id="tkFee"></b><span></span>
+			<span id="tkFeeK">${tl('broker.kvFee')}</span><b id="tkFee"></b><span id="tkFeeX"></span>
 			${l.bank ? `<span>${tl('broker.kvBank')}</span><b>💳 ${esc(typeof bankName === 'function' ? bankName(l.bank) : l.bank)}</b><span></span>` : ''}
 			${req ? `<span>${tl('broker.kvReq')}</span><b>${esc(req)}</b><span></span>` : ''}
 			${l.vipOnly ? `<span>${tl('broker.tkOnly')}</span><b>${tl('broker.tkVipAccounts')}</b><span></span>` : ''}
@@ -2334,7 +2343,8 @@ function renderTake(uuid, side, l, coin, preset) {
 		$('tkPay').textContent = ok ? (youBuy ? total : `${fmtM(a)} QUSD`) : '—'
 		$('tkGet').textContent = ok ? (youBuy ? `${fmtM(a - fee)} QUSD` : total) : '—'
 		$('tkFee').textContent = `${fmtM(fee)} QUSD`
-		$('tkFee').hidden = $('tkFeeK').hidden = !fee
+		// La fila entera (sus tres celdas): si queda una, la cuadrícula se corre y descuadra todo lo de abajo
+		$('tkFee').hidden = $('tkFeeK').hidden = $('tkFeeX').hidden = !fee
 		if ($('tkGo')) $('tkGo').textContent = tl(youBuy ? 'broker.tkGoBuy' : 'broker.tkGoSell', { usd: fmtM(a) })
 	}
 	$('tkAmount')?.addEventListener('input', upd)

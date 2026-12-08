@@ -527,6 +527,8 @@
 	'broker.youSell': 'Você vende {usd} QUSD por {amount}',
 	'broker.inParts': 'em partes',
 	'broker.payDataOf': 'Dados de pagamento de @{user}:',
+	'broker.dataOf': 'Dados de @{user}:',
+	'broker.deliveryDataOf': 'Dados da entrega de @{user}:',
 	'broker.amount': 'Valor',
 	'broker.theAmount': 'o valor',
 	'broker.chat': 'Chat',

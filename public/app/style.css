@@ -709,7 +709,7 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 .pay-item .kv { font-size: 12.5px; }
 .kv { display: grid; grid-template-columns: auto 1fr auto; gap: 7px 12px; align-items: center; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 11px 13px; font-size: 13px; }
 .kv span { color: var(--muted); }
-.kv b { font-family: var(--mono); word-break: break-all; }
+.kv b { font-family: var(--mono); overflow-wrap: anywhere; }
 .copy { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--accent); }
 .copy:hover { background: var(--accent-bg); }
 .copy.done { color: var(--bid); }
