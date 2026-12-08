@@ -194,6 +194,12 @@ const HISTORY_EVERY_MS = 60_000
 // nada (cada ~8 s) y también con la pestaña oculta
 const WATCH_MAX = 6
 const WATCH_REFRESH_MS = 8_000
+// Efectivo: el libro del servidor no trae el lugar de la entrega; el mercado de efectivo que se está mirando se lee además
+// con tu token cada tanto, solo para saber el lugar de cada oferta
+const CASH_TICKS = new Set<string>(['CUPCASH', 'USDCASH', 'EURCASH'])
+const PLACE_REFRESH_MS = 45_000
+// Tras una oferta nueva o editada, el lugar se vuelve a leer a los pocos segundos
+const PLACE_SOON_MS = 6_000
 const HISTORY_KEEP_MS = 14 * 24 * 3600_000
 
 const emptySide = (): SideState => ({ levels: [], total: 0, updatedAt: null, error: null })
@@ -215,6 +221,9 @@ export class Market {
 	private watched: Watch[] = []
 	// Mercados que llegan empujados por el servidor (con Pro al instante, sin Pro cada 10 s). Esos no se leen con el token
 	private liveCoins = new Set<string>()
+	// Efectivo: el lugar de cada oferta (de lo leído con tu token) y cuándo se leyó cada lado para eso
+	private places = new Map<string, Place>()
+	private placesAt = new Map<string, number>()
 	private onWatched: ((w: WatchedSide) => void) | null = null
 	private lastIdleRead = 0
 
@@ -285,7 +294,15 @@ export class Market {
 		const c = this.coins.get(tick)
 		if (!c || !Array.isArray(levels)) return
 		const ref = this.reference(tick)?.[side === 'ask' ? 'sell' : 'buy'] ?? null
-		const next = levels.map((l) => ({ ...l, outlier: isOutlier(l.price, ref, side) }))
+		const next = levels.map((l) => this.withPlace({ ...l, outlier: isOutlier(l.price, ref, side) }))
+		// Efectivo: una oferta nueva o editada (quizá con otro lugar) adelanta la lectura del lugar a unos segundos
+		if (CASH_TICKS.has(tick)) {
+			const before = new Map(c[side].levels.map((l) => [l.uuid, l.updatedAt]))
+			if (next.some((l) => !before.has(l.uuid) || before.get(l.uuid) !== l.updatedAt)) {
+				const key = `${tick}:${side}`
+				this.placesAt.set(key, Math.min(this.placesAt.get(key) ?? 0, Date.now() - PLACE_REFRESH_MS + PLACE_SOON_MS))
+			}
+		}
 		this.diffActivity(c, side, c[side].levels, next)
 		c[side] = { levels: next, total, updatedAt: Date.now(), error: null, sentAt: Number.isFinite(sentAt) ? sentAt : null }
 		this.tellRadar(tick, side)
@@ -417,7 +434,10 @@ export class Market {
 				}
 			}
 			if (now >= this.noReaderUntil) {
-				const task = this.nextBookTask(now)
+				// Efectivo que llega del servidor y se está mirando: su lugar, con el token
+				const place = this.nextPlaceTask(now)
+				if (place) await this.refreshPlaces(place.tick, place.side)
+				const task = place ? undefined : this.nextBookTask(now)
 				if (task) {
 					await this.refreshSide(task.tick, task.side)
 					// La primera vez que se abre un mercado, los dos lados seguidos: nunca medio libro
@@ -449,6 +469,52 @@ export class Market {
 		return task
 	}
 
+	private nextPlaceTask(now: number): { tick: Tick; side: 'ask' | 'bid' } | undefined {
+		for (const m of COINS) {
+			if (!CASH_TICKS.has(m.tick) || !this.liveCoins.has(m.tick) || this.coins.get(m.tick)!.hotUntil <= now) continue
+			for (const side of ['ask', 'bid'] as const) if (now - (this.placesAt.get(`${m.tick}:${side}`) ?? 0) > PLACE_REFRESH_MS) return { tick: m.tick, side }
+		}
+		return undefined
+	}
+
+	// El lugar de una oferta de efectivo según lo último leído con el token (el libro del servidor no lo trae)
+	private withPlace(l: Level): Level {
+		if (!this.places.has(l.uuid)) return l
+		return { ...l, place: this.places.get(l.uuid) }
+	}
+
+	// Guarda el lugar de las ofertas de efectivo leídas con el token
+	private keepPlaces(tick: Tick, side: 'ask' | 'bid', levels: Level[]) {
+		if (!CASH_TICKS.has(tick)) return
+		this.placesAt.set(`${tick}:${side}`, Date.now())
+		for (const l of levels) {
+			if (l.place) this.places.set(l.uuid, l.place)
+			else this.places.delete(l.uuid)
+		}
+		if (this.places.size > 2000) this.places = new Map([...this.places].slice(-1000))
+	}
+
+	// Efectivo con el libro del servidor: se lee el lado con el token solo para el lugar, y se le pone a lo que ya hay
+	private async refreshPlaces(tick: Tick, side: 'ask' | 'bid') {
+		this.placesAt.set(`${tick}:${side}`, Date.now())
+		const reader = await this.readers.get()
+		if (!reader) return
+		try {
+			const res = await reader.client.listOffers({ type: side === 'ask' ? 'sell' : 'buy', coin: tick, orderBy: 'best_rate', orderType: 'desc', take: TAKE })
+			const offers = res.promoted?.offer ? [res.promoted.offer, ...res.data] : res.data
+			// Lo último leído manda: si editaron el lugar (o lo quitaron), cambia también aquí
+			for (const o of offers) {
+				const pl = placeOf(o.place_detail)
+				if (pl) this.places.set(o.uuid, pl)
+				else this.places.delete(o.uuid)
+			}
+			const c = this.coins.get(tick)!
+			c[side] = { ...c[side], levels: c[side].levels.map((l) => this.withPlace(l)) }
+		} catch (err) {
+			log.warn(`${tick} ${side} (lugar): ${(err as Error).message}`)
+		}
+	}
+
 	private async refreshSide(tick: Tick, side: 'ask' | 'bid') {
 		const c = this.coins.get(tick)!
 		const type: OfferType = side === 'ask' ? 'sell' : 'buy'
@@ -470,6 +536,7 @@ export class Market {
 				.filter((l) => l.usd > 0)
 				.map((l) => (reopens.has(l.uuid) ? { ...l, reopens: reopens.get(l.uuid) } : l))
 			levels.sort((a, b) => (side === 'ask' ? a.price - b.price : b.price - a.price))
+			this.keepPlaces(tick, side, levels)
 			this.diffActivity(c, side, c[side].levels, levels)
 			c[side] = { levels, total: res.total, updatedAt: Date.now(), error: null }
 			this.tellRadar(tick, side)
