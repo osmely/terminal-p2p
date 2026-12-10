@@ -1552,4 +1552,5 @@
 	'coin.USDCASH': 'USD em Espécie',
 	'coin.EURCASH': 'EUR em Espécie',
 	'coin.KEYCOIN': 'KeyCoin',
+	'coin.SBERBANK': 'Sberbank',
 }

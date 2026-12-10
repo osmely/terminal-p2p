@@ -39,6 +39,8 @@ const BASE_COINS = [
 const STAGING_COINS = [
 	// Saldo de la app KeyCard BBM (1 KC = 1 USD), se entrega con códigos de tarjeta regalo; QvaPay lo abrió el 2026-12-05
 	{ tick: 'KEYCOIN', name: 'KeyCoin', unit: 'KC', logo: 'keycoin' },
+	// Transferencias en rublos por Sberbank (Rusia)
+	{ tick: 'SBERBANK', name: 'Sberbank', unit: 'RUB', logo: 'sberbank' },
 ] as const
 declare const __STAGING__: boolean | undefined
 const IS_STAGING = (typeof __STAGING__ !== 'undefined' && __STAGING__ === true) || /(^|\.)staging\./.test((globalThis as { location?: { hostname?: string } }).location?.hostname ?? '')
