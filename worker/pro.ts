@@ -19,7 +19,7 @@ import { appUrl, radarNtfy, cleanRadarHit, connectBot, linked, linkUrl, radarBut
 import { ORDERS_PAUSED_MSG, ordersPaused, proEnabled, setOrdersPaused, setProEnabled } from './flags.ts'
 import { dailyPostOn, lastPosts, POST_HOUR, setDailyPost, testDailyPost } from './community.ts'
 import { COINS } from '../src/terminal/market.ts'
-import { checkToken, cleanRadar, sealToken, type RadarServerEnv, type SealedToken } from '../pro/radarserver.ts'
+import { checkToken, cleanRadar, radarChanges, sealToken, type RadarServerEnv, type SealedToken, type ServerRadar } from '../pro/radarserver.ts'
 import { shopAction, shopPage } from './shop-admin.ts'
 import { liveClients, liveSimulate, liveStatus, liveStub, type LagStats, type LiveClient, type LiveEnv, type LiveState } from './livebook.ts'
 import { cubaDate, liveDay, SLOT_MS, type LiveDay } from './livehistory.ts'
@@ -1001,6 +1001,12 @@ export async function proApi(req: Request, url: URL, env: ProEnv, now = Date.now
 	return res
 }
 
+// Solo el tipo de dispositivo, para saber desde dónde se cambió algo (nada que lo identifique)
+function deviceKind(ua: string | null) {
+	const u = ua ?? ''
+	return /iPhone|iPad/.test(u) ? 'desde un iPhone' : /Android/.test(u) ? 'desde un Android' : /Windows|Macintosh|Linux|CrOS/.test(u) ? 'desde una computadora' : 'desde un dispositivo'
+}
+
 async function traceRoute(req: Request, env: ProEnv, route: string, res: Response, t: Trace, now: number) {
 	const failed = res.status >= 400
 	if (t.skip || (!t.kind && !failed)) return
@@ -1376,8 +1382,16 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 				t.detail = 'Radar en el servidor: quitó el token'
 				return json(200, await store({ op: 'del' }))
 			}
-			// Consultar y copiar las reglas pasa a cada rato: no va al registro de la cuenta
-			if (b.action === 'rules') return (t.skip = true), json(200, await store({ op: 'rules', radar: cleanRadar(b, new Set(COINS.map((c) => c.tick)), now) }))
+			// Copiar las reglas pasa a cada rato: al registro de la cuenta solo va cuando cambian (pausar, encender…), con lo
+			// que cambió. Con base, el servidor no pisa lo que otro dispositivo guardó después (devuelve conflict)
+			if (b.action === 'rules') {
+				const base = b.base == null ? undefined : Number(b.base)
+				const { before, ...r } = (await store({ op: 'rules', radar: cleanRadar(b, new Set(COINS.map((c) => c.tick)), now), ...(Number.isFinite(base) ? { base } : {}) })) as Record<string, unknown> & { before?: ServerRadar | null }
+				const what = r.radar && !r.conflict && before !== undefined ? radarChanges(before, r.radar as ServerRadar, new Map(COINS.map((c) => [c.tick, c.name]))) : []
+				if (what.length) t.detail = `Radar: ${what.join(' · ')} · ${deviceKind(req.headers.get('user-agent'))}`
+				else t.skip = true
+				return json(200, r)
+			}
 			if (b.action !== 'connect') return (t.skip = true), json(200, await store({ op: 'get' }))
 			const check = await checkToken(String(b.token ?? ''), fetcher)
 			if (!check.ok) {

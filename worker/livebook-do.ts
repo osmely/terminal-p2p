@@ -197,7 +197,7 @@ export class LiveBook {
 			const m = (await req.json().catch(() => ({}))) as { username?: unknown; op?: unknown }
 			const r = await tokenStore(this.ctx.storage, m)
 			// Solo lo que cambia algo (guardar, quitar, reglas) avisa a sus terminales; consultar no
-			if (typeof m.username === 'string') await this.radar?.refresh(m.username, m.op === 'set' || m.op === 'del' || m.op === 'rules')
+			if (typeof m.username === 'string') await this.radar?.refresh(m.username, m.op === 'set' || m.op === 'del' || (m.op === 'rules' && !(r as { conflict?: boolean }).conflict))
 			return Response.json(r)
 		}
 		if (url.pathname === '/simulate' && req.method === 'POST') return this.simulate(String(((await req.json().catch(() => ({}))) as { coin?: string }).coin ?? 'BANK_CUP'))
