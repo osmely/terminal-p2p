@@ -94,6 +94,62 @@ export function chatSignOn() {
 export const signed = (text: string) => (chatSignOn() ? `${text}\n${CHAT_SIGN}` : text)
 // El comentario de cada calificación que se hace desde el terminal: queda en el perfil de la contraparte
 export const RATE_NOTE = 'Calificado desde Terminal P2P - terminalp2p.com'
+// localStorage del navegador (el broker corre en la web); sin él (pruebas, servidor) no se guarda nada
+type Store = { getItem(k: string): string | null; setItem(k: string, v: string): void }
+const store = (): Store | undefined => {
+	try {
+		return (globalThis as { localStorage?: Store }).localStorage
+	} catch {
+		return undefined
+	}
+}
+// Las ofertas que publicaste desde este terminal (tp.myOffers, las últimas 300): solo a esas se saluda cuando alguien
+// las toma. Una oferta puesta desde la app de QvaPay con el terminal abierto no lleva saludo: no la escribiste aquí
+const MY_OFFERS_MAX = 300
+function myOffers(): string[] {
+	try {
+		const v = JSON.parse(store()?.getItem('tp.myOffers') ?? '[]')
+		return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
+	} catch {
+		return []
+	}
+}
+// El saludo propio de cada oferta (tp.offerGreet: uuid → texto), si al publicarla escribiste uno
+function offerGreets(): Record<string, string> {
+	try {
+		const v = JSON.parse(store()?.getItem('tp.offerGreet') ?? '{}')
+		return v && typeof v === 'object' && !Array.isArray(v) ? v : {}
+	} catch {
+		return {}
+	}
+}
+export function rememberOffer(uuid: string | null | undefined, greetText?: unknown) {
+	if (!uuid) return
+	try {
+		const list = [...myOffers().filter((x) => x !== uuid), uuid].slice(-MY_OFFERS_MAX)
+		store()?.setItem('tp.myOffers', JSON.stringify(list))
+		const text = typeof greetText === 'string' ? greetText.trim().slice(0, GREET_MAX) : ''
+		const g = offerGreets()
+		if (text || uuid in g) {
+			const kept = new Set(list)
+			const next: Record<string, string> = {}
+			for (const [k, v] of Object.entries(g)) if (kept.has(k) && k !== uuid && typeof v === 'string') next[k] = v
+			if (text) next[uuid] = text
+			store()?.setItem('tp.offerGreet', JSON.stringify(next))
+		}
+	} catch {}
+}
+// El saludo cuando te toman una oferta: tu texto (tp.greetText, en «Mi cuenta») o este; tp.greetOn = '0' lo apaga.
+// La firma va siempre debajo
+export const GREET_TAKEN = 'Hola, gracias por tomar mi oferta.'
+export const GREET_MAX = 300
+// El de la oferta, si tiene uno propio; si no, el general
+export function takenGreeting(offer?: string): string | null {
+	const s = store()
+	if (s?.getItem('tp.greetOn') === '0') return null
+	const own = offer ? offerGreets()[offer] : undefined
+	return (typeof own === 'string' && own.trim().slice(0, GREET_MAX)) || (s?.getItem('tp.greetText') ?? '').trim().slice(0, GREET_MAX) || GREET_TAKEN
+}
 // El saludo al comprar (tomar una venta) y cuando alguien toma tu oferta: solo con la firma puesta
 const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent: Priority = false) => {
 	if (!chatSignOn()) return
@@ -406,8 +462,13 @@ export class Broker {
 		// Con la hora real (clock.js corrige un reloj adelantado): si no, «se acaba el plazo» salía tarde o nunca
 		const alerts = tradeAlerts(seen.last, trades, (globalThis as { nowMs?: () => number }).nowMs?.() ?? Date.now(), seen.sent, openOffers)
 		for (const a of alerts) seen.sent.add(a.key)
-		// Alguien tomó una oferta tuya: un saludo con la firma (una vez por trato: el aviso no se repite)
-		for (const a of alerts) if (a.kind === 'taken') greet(acc, a.offer, a.order, 'Hola, gracias por tomar mi oferta.')
+		// Alguien tomó una oferta que publicaste desde aquí: tu saludo con la firma (una vez por trato: el aviso no se repite)
+		const mine = new Set(myOffers())
+		for (const a of alerts) {
+			if (a.kind !== 'taken' || !mine.has(a.offer)) continue
+			const hello = takenGreeting(a.offer)
+			if (hello) greet(acc, a.offer, a.order, hello)
+		}
 		// Si un chat no se pudo leer, se conserva su resumen anterior para no avisar dos veces
 		const prevChat = new Map(seen.last?.trades.map((t) => [t.id, t.chat]))
 		for (const t of trades) if (t.chat === null) t.chat = prevChat.get(t.id) ?? null
@@ -523,9 +584,11 @@ export class Broker {
 	}
 
 	private async createOffer({ req }: Ctx, acc: Account) {
-		const body = createBody(await readJson(req))
+		const raw = await readJson(req)
+		const body = createBody(raw)
 		if ('error' in body) return json(400, body)
 		const r = await acc.client.createOffer(body)
+		rememberOffer(r.p2p.uuid, raw.greet)
 		return json(200, { ok: true, offer: r.p2p.uuid, message: r.duplicate ? tl('routes.offerDuplicate') : tl('routes.offerPosted') })
 	}
 
@@ -584,6 +647,7 @@ export class Broker {
 				const body = restBody(rest)
 				if ('error' in body) throw new Error(body.error)
 				published = (await acc.client.createOffer(body)).p2p.uuid
+				rememberOffer(published)
 			} catch (e) {
 				publishError = friendly(e)
 			}

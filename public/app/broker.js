@@ -1600,6 +1600,11 @@ async function showCreateOffer(preset = null) {
 				<div class="saved-methods" id="ofSaved" hidden></div><div class="stack tight" id="ofDetails"><p class="muted small">${tl('broker.loadingFields')}</p></div>
 				<label class="check small"><input type="checkbox" id="ofRemember" /> ${tl('broker.rememberData')}</label>
 			</section>
+			<section class="sec-box">
+				<p class="sec-box-t">${tl('broker.greetField')}</p>
+				<textarea class="input" id="ofGreet" rows="2" maxlength="300" placeholder="${esc(greetDefault())}" aria-label="${tl('broker.greetField')}"></textarea>
+				<p class="hint">${tl(greetOff() ? 'broker.greetFieldOff' : 'broker.greetFieldHint')}</p>
+			</section>
 			<details class="sec-box opts"><summary>${tl('broker.reqVis')}</summary><div class="stack tight">
 				<label class="check"><input type="checkbox" id="ofVip" /> ${tl('broker.vipOnly')}</label>
 				<label class="check"><input type="checkbox" id="ofPrivate" /> ${tl('broker.privateLabel')}</label>
@@ -1644,6 +1649,7 @@ async function showCreateOffer(preset = null) {
 			private: $('ofPrivate').checked,
 			onlyVip: $('ofVip').checked,
 			message: $('ofMsg')?.value.trim() || undefined,
+			greet: $('ofGreet')?.value.trim().slice(0, 300) || undefined,
 			idempotencyKey: key,
 		}
 	}
@@ -1860,6 +1866,7 @@ async function showCreateOffer(preset = null) {
 				${req ? `<span>${tl('broker.kvReq')}</span><b>${esc(req)}</b><span></span>` : ''}
 				<span>${tl('broker.kvVis')}</span><b>${f.private ? tl('broker.private') : tl('broker.kvPublicTg')}${f.onlyVip ? tl('broker.kvVipOnly') : ''}</b><span></span>
 				${f.message ? `<span>${tl('broker.kvMsg')}</span><b>${esc(f.message)}</b><span></span>` : ''}
+				${f.greet && !greetOff() ? `<span>${tl('broker.kvGreet')}</span><b>${esc(f.greet)}</b><span></span>` : ''}
 			</div>
 			<p class="notice">${
 				type === 'sell'
@@ -3102,6 +3109,22 @@ function origin() {
 	const o = store.get(ORIGIN_KEY, null)
 	return o && typeof o === 'object' && o.offers ? o : { offers: {}, reported: {} }
 }
+// El saludo general (de «Mi cuenta», account.js) y si está apagado: el campo de cada oferta lo muestra de ejemplo
+const greetDefault = () => {
+	try {
+		return localStorage.getItem('tp.greetText') || 'Hola, gracias por tomar mi oferta.'
+	} catch {
+		return 'Hola, gracias por tomar mi oferta.'
+	}
+}
+const greetOff = () => {
+	try {
+		return localStorage.getItem('tp.greetOn') === '0'
+	} catch {
+		return false
+	}
+}
+
 function markOrigin(uuid) {
 	if (!uuid) return
 	const o = origin()

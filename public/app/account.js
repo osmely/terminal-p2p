@@ -39,11 +39,50 @@ function acctSummary() {
 			${stat(tl('acct.p2pFee'), a.gold ? 'GOLD' : pct, fee)}
 		</div>
 		${TPPro.enabled ? `<button class="btn block" id="acctGoPro">${TPPro.active ? tl('pro.daysLeft', { days: daysText(daysLeft()) }) : TPPro.canTrial ? tl('acct.tryFree', { n: proTrialDays }) : '★ Terminal P2P Pro'}</button>` : ''}
+		${greetBox()}
 		<p class="hint">${HELP}</p>
 		<p class="hint">${tl('acct.tokenHint')}</p>
 		<button class="btn danger block" id="acctOut">${tl('acct.disconnect')}</button></div>`
 	$('acctGoPro')?.addEventListener('click', () => showAccount('pro'))
 	$('acctOut').onclick = () => $('disconnectBtn')?.click()
+	greetWire()
+}
+
+// El saludo cuando te toman una oferta publicada desde el terminal (src/broker/routes.ts lo lee de aquí): tu texto o
+// el de siempre, con la firma debajo; se puede apagar. Vive en este navegador
+const GREET_DEFAULT = 'Hola, gracias por tomar mi oferta.'
+const lsGet = (k) => {
+	try {
+		return localStorage.getItem(k)
+	} catch {
+		return null
+	}
+}
+const lsSet = (k, v) => {
+	try {
+		v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)
+	} catch {}
+}
+function greetBox() {
+	const on = lsGet('tp.greetOn') !== '0'
+	return `<section class="sec-box">
+		<p class="sec-box-t">${tl('acct.greetTitle')}</p>
+		<label class="check"><input type="checkbox" id="acctGreetOn" ${on ? 'checked' : ''} /> ${tl('acct.greetOn')}</label>
+		<textarea class="input" id="acctGreetText" rows="2" maxlength="300" placeholder="${esc(GREET_DEFAULT)}" ${on ? '' : 'disabled'}>${esc(lsGet('tp.greetText') ?? '')}</textarea>
+		<p class="hint">${tl('acct.greetHint')}</p></section>`
+}
+function greetWire() {
+	const box = $('acctGreetText')
+	$('acctGreetOn').onchange = (e) => {
+		lsSet('tp.greetOn', e.target.checked ? null : '0')
+		box.disabled = !e.target.checked
+		toast(tl(e.target.checked ? 'acct.greetOnToast' : 'acct.greetOffToast'))
+	}
+	box.onchange = () => {
+		const v = box.value.trim().slice(0, 300)
+		lsSet('tp.greetText', v && v !== GREET_DEFAULT ? v : null)
+		toast(tl('acct.greetSaved'))
+	}
 }
 
 async function acctPro() {
