@@ -64,15 +64,22 @@ const lsSet = (k, v) => {
 	} catch {}
 }
 function greetBox() {
+	if (!window.TPPro?.active)
+		return TPPro.enabled
+			? `<section class="sec-box">
+		<p class="smart-head"><b>${tl('acct.greetTitle')}</b> <span class="pro-tag">PRO</span></p>
+		<p class="hint">${tl('acct.greetTeaser')}</p></section>`
+			: ''
 	const on = lsGet('tp.greetOn') !== '0'
 	return `<section class="sec-box">
-		<p class="sec-box-t">${tl('acct.greetTitle')}</p>
+		<p class="smart-head"><b>${tl('acct.greetTitle')}</b> <span class="pro-tag">PRO</span></p>
 		<label class="check"><input type="checkbox" id="acctGreetOn" ${on ? 'checked' : ''} /> ${tl('acct.greetOn')}</label>
 		<textarea class="input" id="acctGreetText" rows="2" maxlength="300" placeholder="${esc(GREET_DEFAULT)}" ${on ? '' : 'disabled'}>${esc(lsGet('tp.greetText') ?? '')}</textarea>
 		<p class="hint">${tl('acct.greetHint')}</p></section>`
 }
 function greetWire() {
 	const box = $('acctGreetText')
+	if (!box) return
 	$('acctGreetOn').onchange = (e) => {
 		lsSet('tp.greetOn', e.target.checked ? null : '0')
 		box.disabled = !e.target.checked

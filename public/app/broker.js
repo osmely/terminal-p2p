@@ -1600,11 +1600,7 @@ async function showCreateOffer(preset = null) {
 				<div class="saved-methods" id="ofSaved" hidden></div><div class="stack tight" id="ofDetails"><p class="muted small">${tl('broker.loadingFields')}</p></div>
 				<label class="check small"><input type="checkbox" id="ofRemember" /> ${tl('broker.rememberData')}</label>
 			</section>
-			<section class="sec-box">
-				<p class="sec-box-t">${tl('broker.greetField')}</p>
-				<textarea class="input" id="ofGreet" rows="2" maxlength="300" placeholder="${esc(greetDefault())}" aria-label="${tl('broker.greetField')}"></textarea>
-				<p class="hint">${tl(greetOff() ? 'broker.greetFieldOff' : 'broker.greetFieldHint')}</p>
-			</section>
+			${greetSection()}
 			<details class="sec-box opts"><summary>${tl('broker.reqVis')}</summary><div class="stack tight">
 				<label class="check"><input type="checkbox" id="ofVip" /> ${tl('broker.vipOnly')}</label>
 				<label class="check"><input type="checkbox" id="ofPrivate" /> ${tl('broker.privateLabel')}</label>
@@ -1811,6 +1807,7 @@ async function showCreateOffer(preset = null) {
 	}
 	$('ofSmart').addEventListener('click', (e) => e.target.closest('#smartPro') && typeof showPro === 'function' && showPro())
 	$('ofKeep').addEventListener('click', (e) => e.target.closest('#keepPro') && typeof showPro === 'function' && showPro())
+	$('modalBody').querySelector('[data-greet-pro]')?.addEventListener('click', () => typeof showPro === 'function' && showPro())
 	$('ofFlexHas').onclick = (e) => {
 		const see = e.target.closest('[data-flex-see]')
 		if (see) return showManageOffer(see.dataset.flexSee)
@@ -3123,6 +3120,22 @@ const greetOff = () => {
 	} catch {
 		return false
 	}
+}
+
+// «Mensaje de bienvenida» al publicar: de Pro. Sin Pro, solo el aviso de lo que es (si Pro está a la venta)
+function greetSection() {
+	if (window.TPPro?.active)
+		return `<section class="sec-box">
+				<p class="smart-head"><b>${tl('broker.greetField')}</b> <span class="pro-tag">PRO</span></p>
+				<textarea class="input" id="ofGreet" rows="2" maxlength="300" placeholder="${esc(greetDefault())}" aria-label="${tl('broker.greetField')}"></textarea>
+				<p class="hint">${tl(greetOff() ? 'broker.greetFieldOff' : 'broker.greetFieldHint')}</p>
+			</section>`
+	if (!window.TPPro?.enabled) return ''
+	return `<section class="sec-box">
+				<p class="smart-head"><b>${tl('broker.greetField')}</b> <span class="pro-tag">PRO</span></p>
+				<p class="hint">${tl('broker.greetTeaser')}</p>
+				<button type="button" class="btn small" data-greet-pro>${tl('broker.buyProDays')}</button>
+			</section>`
 }
 
 function markOrigin(uuid) {

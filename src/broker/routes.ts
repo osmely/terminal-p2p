@@ -143,8 +143,17 @@ export function rememberOffer(uuid: string | null | undefined, greetText?: unkno
 // La firma va siempre debajo
 export const GREET_TAKEN = 'Hola, gracias por tomar mi oferta.'
 export const GREET_MAX = 300
+// Escribir tu saludo (el general o el de cada oferta) o apagarlo es de Pro (window.TPPro, pro.js): sin Pro sale el de siempre
+const proActive = () => {
+	try {
+		return !!(globalThis as { TPPro?: { active?: boolean } }).TPPro?.active
+	} catch {
+		return false
+	}
+}
 // El de la oferta, si tiene uno propio; si no, el general
 export function takenGreeting(offer?: string): string | null {
+	if (!proActive()) return GREET_TAKEN
 	const s = store()
 	if (s?.getItem('tp.greetOn') === '0') return null
 	const own = offer ? offerGreets()[offer] : undefined
