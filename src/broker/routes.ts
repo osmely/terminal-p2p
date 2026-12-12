@@ -159,6 +159,13 @@ export function takenGreeting(offer?: string): string | null {
 	const own = offer ? offerGreets()[offer] : undefined
 	return (typeof own === 'string' && own.trim().slice(0, GREET_MAX)) || (s?.getItem('tp.greetText') ?? '').trim().slice(0, GREET_MAX) || GREET_TAKEN
 }
+// Comprando: el radar puede tomar sin que estés mirando, así que no promete pagar ya. Con Pro, tu «mensaje al comprar
+// con el radar» (el mismo que manda el radar del servidor)
+export function buyGreeting(via: string, usd: number, own?: unknown): string {
+	if (via !== 'radar') return `Hola. Te compro ${usd} QUSD desde Terminal P2P. Te pago ahora mismo.`
+	const mine = proActive() && typeof own === 'string' ? own.trim().slice(0, GREET_MAX) : ''
+	return mine || `Hola. Te compro ${usd} QUSD desde Terminal P2P. Te pago en cuanto pueda.`
+}
 // El saludo al comprar (tomar una venta) y cuando alguien toma tu oferta: solo con la firma puesta
 const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent: Priority = false) => {
 	if (!chatSignOn()) return
@@ -678,7 +685,7 @@ export class Broker {
 		limit: number,
 		details: { label: string; value: string }[],
 		via: string,
-		opts: { fast?: { kind: 'fixed' | 'flexible'; user: string }; pre?: Promise<P2POffer | null>; urgent?: boolean; seen?: number; timing?: { sent?: number; pub?: number } } = {},
+		opts: { fast?: { kind: 'fixed' | 'flexible'; user: string }; pre?: Promise<P2POffer | null>; urgent?: boolean; seen?: number; timing?: { sent?: number; pub?: number }; greet?: unknown } = {},
 	) {
 		const step: TakeStep = { offer: t.offer, user: '—', status: 'pending', order: null }
 		const notes: string[] = []
@@ -749,7 +756,7 @@ export class Broker {
 					.catch(() => false)
 				if (!chatSent) notes.push(tl('routes.chatNotSent', { user }))
 			}
-		} else greet(acc, t.offer, held.order, `Hola. Te compro ${t.amount} QUSD desde Terminal P2P. Te pago ahora mismo.`, urgent)
+		} else greet(acc, t.offer, held.order, buyGreeting(via, t.amount, opts.greet), urgent)
 		return { step, notes, chatSent, applyMs }
 	}
 
@@ -784,7 +791,7 @@ export class Broker {
 			acc.me = me
 			if (t.amount > num(me.balance) + 1e-9) return json(200, { ok: false, error: tl('routes.noBalanceNeed', { need: t.amount, have: num(me.balance) }) })
 		}
-		const r = await this.takeStep(acc, t, side, coin, limit, details, 'radar', { fast, pre, urgent: true, seen, timing })
+		const r = await this.takeStep(acc, t, side, coin, limit, details, 'radar', { fast, pre, urgent: true, seen, timing, greet: b.greet })
 		return json(200, { ok: r.step.status === 'taken', ...r, fast: !!fast, ms: { apply: r.applyMs ?? null, total: Date.now() - t0 } })
 	}
 
