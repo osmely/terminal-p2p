@@ -1,7 +1,8 @@
 // La tienda de recargas hacia fuera: la página pública (terminalp2p.com/compras) y la de cada pedido, el aviso de pago de
 // QvaPay y la vuelta de cada minuto. La lógica está en shop.ts
 import { QvaPayClient } from '../src/qvapay/client.ts'
-import { availability, confirm, createOrder, followPrices, loadConfig, orderOf, ShopError, tick, usdtNets, usdtNotice, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
+import { availability, confirm, createOrder, declareHash, followPrices, loadConfig, orderOf, ShopError, tick, usdtNets, usdtNotice, watchTronDealer, type Order, type ShopDeps, type ShopEnv } from './shop.ts'
+import qrcode from 'qrcode-generator'
 import { usdtPrice, validSignature, type UsdtNet } from './trondealer.ts'
 
 export type ShopWebEnv = ShopEnv
@@ -27,12 +28,14 @@ async function softTick(env: ShopWebEnv, now: number) {
 	const d = shopDeps(env)
 	await tick(d, now).catch((err) => console.error(`tienda: ${(err as Error).message}`))
 	await followPrices(d, now).catch((err) => console.error(`tienda precios: ${(err as Error).message}`))
+	await watchTronDealer(d, now).catch((err) => console.error(`tienda TronDealer: ${(err as Error).message}`))
 }
 export async function shopCron(env: ShopWebEnv, now: number) {
 	tickAt = now
 	const d = shopDeps(env)
 	await tick(d, now)
 	await followPrices(d, now).catch((err) => console.error(`tienda precios: ${(err as Error).message}`))
+	await watchTronDealer(d, now).catch((err) => console.error(`tienda TronDealer: ${(err as Error).message}`))
 }
 
 // ── El aviso de pago de QvaPay ────────────────────────────────────────
@@ -164,9 +167,14 @@ export async function shopPages(req: Request, url: URL, env: ShopWebEnv): Promis
 			const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
 			return json(200, await createOrder(d, b.package, b.phone, url.origin, now, { method: b.method, network: b.network, refundTo: b.refund_to }))
 		}
-		const m = /^\/compras\/p\/(sh-[a-z0-9]{10})(\/(estado|confirmar))?$/.exec(p)
+		const m = /^\/compras\/p\/(sh-[a-z0-9]{10})(\/(estado|confirmar|hash))?$/.exec(p)
 		if (m) {
 			const key = url.searchParams.get('k') ?? ''
+			// «Pagué y no aparece»: el hash de su transacción
+			if (m[3] === 'hash' && req.method === 'POST') {
+				const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
+				return json(200, await declareHash(d, m[1], key, b.tx, now))
+			}
 			if (m[3] === 'confirmar' && req.method === 'POST') {
 				const b = (await req.json().catch(() => ({}))) as Record<string, unknown>
 				await confirm(d, m[1], key, b.got === true, now)
@@ -219,6 +227,7 @@ export function storeHtml(packs: Pack[] | null, want = 0, usdt: { nets: UsdtNet[
 			<div class="row"><span>Pagas</span><b id="shUsd"></b></div>
 			<p class="hint">Revísalo bien: una recarga enviada no se puede deshacer.</p>
 			<button id="shGo">Pagar con QvaPay</button>
+			<input id="shRefund" class="usdt" hidden placeholder="Si hubiera que devolverte: tu usuario de QvaPay o dirección (opcional)" autocomplete="off" style="height:48px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface-2);color:var(--text);font:15px var(--sans);padding:0 14px">
 			${usdt.nets.map((n) => `<button type="button" class="ghost usdt" data-net="${n}" hidden>USDT · ${NET_NAME[n]}</button>`).join('')}
 			<button type="button" class="ghost" id="shBack">Corregir</button>
 		</div></div>
@@ -251,7 +260,7 @@ export function storeHtml(packs: Pack[] | null, want = 0, usdt: { nets: UsdtNet[
 				location.href='/compras/p/'+j.id+'?k='+j.key
 			}catch(x){sheet.hidden=true;err.textContent=x.message;b.disabled=false}}
 		$('shGo').onclick=()=>order($('shGo'),{})
-		document.querySelectorAll('.usdt').forEach((b)=>{b.onclick=()=>order(b,{method:'usdt',network:b.dataset.net})})
+		document.querySelectorAll('button.usdt').forEach((b)=>{b.onclick=()=>order(b,{method:'usdt',network:b.dataset.net,refund_to:$('shRefund').value.trim()})})
 		</script>`
 }
 
@@ -283,6 +292,8 @@ function orderState(o: Order) {
 		invoice: o.status === 'pending' && o.pay_method !== 'usdt' ? o.invoice_url : null,
 		// Pago en USDT pendiente: la red, la dirección, lo que tiene que llegar, lo que ya llegó y hasta cuándo
 		usdt: usdtPending ? { network: o.pay_network, address: o.pay_address, amount: o.pay_usdt, got: o.got_usdt, until: o.created_at + 30 * 60_000 } : null,
+		// «¿Pagaste y no aparece?»: mientras el pedido en USDT siga sin pagarse (pendiente, vencido o para devolver)
+		hash: o.pay_method === 'usdt' && !o.paid_at && ['pending', 'expired', 'refund'].includes(o.status),
 	}
 }
 
@@ -295,14 +306,24 @@ const phoneText = (p: string) => {
 	return m ? `+53 ${m[1]} ${m[2]}` : p
 }
 
-// El pago en USDT: la red, lo que tiene que llegar y la dirección, para copiar. La hora es la de Cuba
+// El QR de una dirección, dibujado aquí como SVG (nada de fuera, también con la CSP estricta). Solo la dirección, sin
+// monto ni red: es lo que leen todas las billeteras y los exchanges al retirar
+export function qrSvg(text: string) {
+	const qr = qrcode(0, 'M')
+	qr.addData(text)
+	qr.make()
+	return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })
+}
+
+// El pago en USDT: la red, lo que tiene que llegar, el QR y la dirección para copiar. La hora es la de Cuba
 function usdtCard(u: ReturnType<typeof orderState>['usdt']) {
 	if (!u) return ''
 	const until = new Date(u.until).toLocaleTimeString('es', { timeZone: 'America/Havana', hour: '2-digit', minute: '2-digit' })
 	const amount = usd(u.amount ?? 0)
 	return `<div class="card" id="usdt"><p class="st">Manda exactamente</p>
 		<div class="sum"><div><b>${amount}</b><small>USDT por ${NET_NAME[u.network as UsdtNet] ?? esc(String(u.network))}</small></div><button class="ghost" style="width:auto;height:40px;padding:0 14px" data-copy="${amount}">Copiar</button></div>
-		<p class="hint" style="margin:14px 0 6px">A esta dirección</p>
+		<p class="hint" style="margin:14px 0 8px">A esta dirección</p>
+		${u.address ? `<div role="img" aria-label="Código QR de la dirección" style="width:200px;max-width:70%;margin:0 auto 12px;padding:8px;background:#fff;border-radius:14px;line-height:0">${qrSvg(u.address)}</div>` : ''}
 		<div class="big" style="font:600 15px/1.4 var(--mono);word-break:break-all;background:var(--surface-2);border:1px solid var(--line);border-radius:14px;padding:12px">${esc(u.address ?? '')}</div>
 		<button class="ghost" style="margin-top:10px" data-copy="${esc(u.address ?? '')}">Copiar dirección</button>
 		<p class="hint" style="margin-top:12px">Antes de las ${until}. Si tu exchange cobra comisión, súmala. Solo USDT por esa red: otra red u otra moneda no llega.</p></div>`
@@ -320,6 +341,10 @@ export function orderHtml(o: Order, key: string) {
 		<div class="card"><p class="st" id="txt">${esc(s.text)}</p><ol class="steps" id="steps">${steps.map((t, i) => li(t, i, s.step)).join('')}</ol></div>
 		<div id="conf" ${s.canConfirm ? '' : 'hidden'} class="card"><p class="q">¿Te llegó el saldo?</p><div class="two"><button id="yes">Sí, llegó</button><button id="no" class="ghost">No llegó</button></div></div>
 		${usdtCard(s.usdt)}
+		<div class="card" id="hashc" ${s.hash ? '' : 'hidden'}><p class="q">¿Pagaste y no aparece?</p>
+			<input id="tx" placeholder="Pega el hash de tu transacción" autocomplete="off" style="width:100%;height:48px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface-2);color:var(--text);font:14px var(--mono);padding:0 14px;margin:0 0 10px">
+			<button class="ghost" id="txGo">Revisar mi pago</button><p class="hint" id="txMsg" style="margin-top:8px"></p></div>
+		<p class="hint" style="text-align:center;margin:18px 0 0">¿Algún problema? <a href="https://t.me/terminalp2p" target="_blank" rel="noopener" style="color:var(--accent)">Escríbenos</a></p>
 		<div class="bar" id="pay" ${s.invoice ? '' : 'hidden'}><a class="btn" href="${esc(s.invoice ?? '#')}" target="_blank" rel="noopener">Ir a pagar</a></div>
 		<script>
 		const id=${JSON.stringify(o.id)},k=${JSON.stringify(key)},steps=${JSON.stringify(steps)}
@@ -328,7 +353,12 @@ export function orderHtml(o: Order, key: string) {
 			document.getElementById('steps').innerHTML=steps.map((t,i)=>{const d=i<s.step||(i===2&&s.step===2);return '<li class="'+(d?'done':i===s.step?'now':'')+'"><i>'+(d?'✓':i+1)+'</i>'+t+'</li>'}).join('')
 			document.getElementById('pay').hidden=!s.invoice
 			const u=document.getElementById('usdt');if(u)u.hidden=!s.usdt
+			document.getElementById('hashc').hidden=!s.hash
 			document.getElementById('conf').hidden=!s.canConfirm}catch{}}
+		document.getElementById('txGo').onclick=async()=>{const b=document.getElementById('txGo'),m=document.getElementById('txMsg');b.disabled=true;m.textContent=''
+			try{const r=await fetch('/compras/p/'+id+'/hash?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tx:document.getElementById('tx').value.trim()})});const j=await r.json()
+				if(!r.ok)throw new Error(j.error||'Algo falló');m.textContent=j.paid?'Listo: encontramos tu pago':j.seen?'Lo vimos: se está confirmando en la red':'No lo encontramos todavía: revisa el hash y la red';load()
+			}catch(x){m.textContent=x.message}b.disabled=false}
 		document.querySelectorAll('[data-copy]').forEach((b)=>{b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);const t=b.textContent;b.textContent='Copiado';setTimeout(()=>{b.textContent=t},1500)}catch{}}})
 		async function say(got){await fetch('/compras/p/'+id+'/confirmar?k='+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({got})});load()}
 		document.getElementById('yes').onclick=()=>say(true);document.getElementById('no').onclick=()=>say(false)

@@ -11,6 +11,9 @@ export interface TronDealerEnv {
 	// La API key de la tienda en TronDealer (td_…) y el secreto de sus avisos: npx wrangler secret put … (--env staging)
 	TRONDEALER_API_KEY?: string
 	TRONDEALER_WEBHOOK_SECRET?: string
+	// La cuenta de QvaPay a la que TronDealer debe mandar lo cobrado (variable, no secreto). Se vigila cada hora: si en
+	// TronDealer cambia (alguien con la API key podría desviar los cobros), el pago con USDT se apaga
+	TRONDEALER_QVAPAY_ACCOUNT?: string
 }
 
 const BASE = 'https://www.trondealer.com'
@@ -20,12 +23,12 @@ const prefix = (net: UsdtNet) => (net === 'tron' ? '/api/v2/tron' : '/api/v2')
 
 export class TronDealerError extends Error {}
 
-async function call<T>(env: TronDealerEnv, path: string, body: unknown, fetcher: typeof fetch): Promise<T> {
+async function call<T>(env: TronDealerEnv, path: string, body: unknown, fetcher: typeof fetch, method = 'POST'): Promise<T> {
 	if (!env.TRONDEALER_API_KEY) throw new TronDealerError('El pago con USDT aún no está activado')
 	const res = await fetcher(`${BASE}${path}`, {
-		method: 'POST',
+		method,
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'x-api-key': env.TRONDEALER_API_KEY },
-		body: JSON.stringify(body),
+		...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
 	})
 	const data = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string }
 	if (!res.ok) throw new TronDealerError(`TronDealer: ${data.error ?? data.message ?? res.status}`)
@@ -64,6 +67,35 @@ export async function deposits(env: TronDealerEnv, net: UsdtNet, address: string
 			confirmed: ['confirmed', 'notified', 'swept'].includes(String(t.status)),
 		}))
 		.filter((d) => !d.key.startsWith(':') && Number.isFinite(d.amount) && d.amount > 0)
+}
+
+// Un hash de transacción bien escrito para la red: TRON, 64 cifras hexadecimales (sin 0x); BSC, 0x y 64. null si no
+export function cleanTxHash(net: UsdtNet, v: unknown): string | null {
+	const h = String(v ?? '').trim()
+	if (net === 'tron') {
+		const t = h.replace(/^0x/i, '')
+		return /^[0-9a-fA-F]{64}$/.test(t) ? t.toLowerCase() : null
+	}
+	return /^0x[0-9a-fA-F]{64}$/.test(h) ? h.toLowerCase() : null
+}
+
+// Declara un pago por su hash: TronDealer deja de mirar una dirección de un solo uso tras el primer barrido, y un segundo
+// pago a ella solo se ve así. Lo comprueba en la red (idempotente; 5 por minuto como mucho)
+export async function checkHash(env: TronDealerEnv, net: UsdtNet, address: string, txHash: string, fetcher: typeof fetch = fetch) {
+	const r = await call<{ credited?: boolean; confirmations?: number; new_transactions?: number; duplicates?: number }>(
+		env,
+		`${prefix(net)}/wallets/check-hash`,
+		net === 'tron' ? { address, tx_hash: txHash } : { network: net, address, tx_hash: txHash },
+		fetcher,
+	)
+	return { credited: !!r.credited, confirmations: Number(r.confirmations ?? 0) }
+}
+
+// La configuración de la tienda en TronDealer: a dónde manda lo cobrado y a dónde avisa
+export async function clientConfig(env: TronDealerEnv, fetcher: typeof fetch = fetch) {
+	const r = await call<{ client?: Record<string, unknown> } & Record<string, unknown>>(env, '/api/v2/clients/me', null, fetcher, 'GET')
+	const c = (r.client ?? r) as Record<string, unknown>
+	return { payout: String(c.payout_method ?? ''), account: String(c.qvapay_account ?? ''), webhook: String(c.webhook_url ?? ''), active: c.is_active !== false }
 }
 
 // El aviso viene firmado: X-Signature-256 = «sha256=» + HMAC-SHA256 del cuerpo tal cual llegó, con el secreto de la tienda

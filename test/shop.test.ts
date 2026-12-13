@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { CreateOfferBody, P2POffer } from '../src/qvapay/types.ts'
-import { adminAction, availability, checkUsdtPaid, cleanConfig, confirm, createOrder, DEFAULTS, enforceFloors, floorOf, followPrices, shopPhone, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import { adminAction, availability, checkUsdtPaid, cleanConfig, confirm, createOrder, declareHash, DEFAULTS, enforceFloors, floorOf, followPrices, shopPhone, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, watchTronDealer, type ShopDeps, type ShopQp } from '../worker/shop.ts'
 import { shopUsdtWebhook } from '../worker/shop-web.ts'
 import { usdtPrice, validSignature } from '../worker/trondealer.ts'
 import { hex, hmac } from '../worker/crypto.ts'
@@ -54,10 +54,22 @@ function fakeQp(balance = 100) {
 		getChat: async () => [],
 	}
 	// TronDealer de mentira: una dirección por etiqueta y los pagos que «llegan» a cada una
-	const td = { deposits: new Map<string, Record<string, unknown>[]>(), assigned: [] as string[] }
+	const td = {
+		deposits: new Map<string, Record<string, unknown>[]>(),
+		assigned: [] as string[],
+		// Lo que TronDealer encuentra en la red al declarar un hash (dirección → pago)
+		chain: new Map<string, Record<string, unknown>>(),
+		client: { payout_method: 'qvapay', qvapay_account: 'osmelyf', webhook_url: 'https://terminalp2p.com/api/shop/usdt', is_active: true } as Record<string, unknown>,
+	}
 	const fetcher = (async (url: string, init: RequestInit) => {
 		if (url.startsWith('https://www.trondealer.com/')) {
-			const b = JSON.parse(String(init.body))
+			if (url.endsWith('/clients/me')) return Response.json({ success: true, client: td.client })
+			const b = init.body ? JSON.parse(String(init.body)) : {}
+			if (url.endsWith('/wallets/check-hash')) {
+				const found = td.chain.get(b.address)
+				if (found) td.deposits.set(b.address, [...(td.deposits.get(b.address) ?? []), found])
+				return Response.json({ success: true, credited: !!found, confirmations: found ? 20 : 0 })
+			}
 			if (url.endsWith('/wallets/assign')) {
 				td.assigned.push(`${url.includes('/tron/') ? 'tron' : 'bsc'} ${b.label} ${b.single_use}`)
 				const address = url.includes('/tron/') ? `T${'A'.repeat(23)}${b.label.slice(3)}` : `0x${'ab'.repeat(15)}0000000000`
@@ -412,7 +424,7 @@ test('en staging la oferta de la tienda sale privada (para probar sin que la tom
 
 async function usdtSetup() {
 	const x = await setup()
-	Object.assign(x.d.env, { TRONDEALER_API_KEY: 'td_prueba', TRONDEALER_WEBHOOK_SECRET: 'secreto' })
+	Object.assign(x.d.env, { TRONDEALER_API_KEY: 'td_prueba', TRONDEALER_WEBHOOK_SECRET: 'secreto', TRONDEALER_QVAPAY_ACCOUNT: 'osmelyf' })
 	await saveConfig(x.db as never, { ...(await loadConfig(x.db as never)), usdtTron: true, usdtMin: 10 }, x.now)
 	return x
 }
@@ -537,4 +549,87 @@ test('un paquete no se guarda por debajo de su piso (lo que paga la tienda más 
 	await assert.rejects(savePackage(db as never, { saldo: 3000, price_usd: payOf(3000, cfg) }, now), /margen mínimo/)
 	await savePackage(db as never, { saldo: 3000, price_usd: floorOf(3000, cfg) }, now)
 	assert.ok((await listPackages(db as never)).some((p) => p.saldo === 3000))
+})
+
+test('USDT: la página del pedido trae el QR de la dirección (SVG hecho aquí, sin nada de fuera)', async () => {
+	const { orderHtml } = await import('../worker/shop-web.ts')
+	const { d, now } = await usdtSetup()
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	const o = (await orderOf(d.env.DB, r.id))!
+	const html = orderHtml(o, r.key)
+	assert.match(html, /aria-label="Código QR de la dirección"[^>]*><svg[^>]*viewBox/)
+	assert.ok(html.includes(o.pay_address!), 'y la dirección escrita, para copiar')
+	assert.ok(!/<img|https?:\/\/[^"]*qr/i.test(html), 'sin imágenes ni servicios de QR de fuera')
+})
+
+
+test('USDT: «pagué y no aparece»: el hash se declara a TronDealer y, con el pago completo, se cumple (también si había quedado para devolver)', async () => {
+	const { d, f, now } = await usdtSetup()
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron', refundTo: 'cliente1' })
+	const addr = (await orderOf(d.env.DB, r.id))!.pay_address!
+	// Pagó 10 a tiempo; venció y quedó para devolver
+	f.td.deposits.set(addr, [tx('a1', '10')])
+	await tick(d, now + 36 * 60_000)
+	assert.equal((await orderOf(d.env.DB, r.id))!.status, 'refund')
+	// Mandó el resto en otra transacción, que TronDealer ya no mira sola: la declara
+	const hash = 'b'.repeat(64)
+	await assert.rejects(declareHash(d, r.id, 'otra-clave', hash, now), /No encuentro/)
+	await assert.rejects(declareHash(d, r.id, r.key, '123', now), /64 letras/)
+	f.td.chain.set(addr, tx(hash, '11.99'))
+	const res = await declareHash(d, r.id, r.key, hash, now + 37 * 60_000)
+	assert.deepEqual(res, { paid: true, seen: true })
+	const o = (await orderOf(d.env.DB, r.id))!
+	assert.equal(o.status, 'published', '10 + 11.99 = 21.99: pagado y publicado')
+	assert.equal(o.got_usdt, 21.99)
+	await assert.rejects(declareHash(d, r.id, r.key, hash, now + 38 * 60_000), /ya no espera un pago/)
+})
+
+test('USDT: «pagué y no aparece» tiene tope: uno cada 30 s', async () => {
+	const { d, now } = await usdtSetup()
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	assert.deepEqual(await declareHash(d, r.id, r.key, 'c'.repeat(64), now), { paid: false, seen: false })
+	await assert.rejects(declareHash(d, r.id, r.key, 'c'.repeat(64), now + 5_000), /Espera unos segundos/)
+})
+
+test('TronDealer vigilado: si ya no manda lo cobrado a la cuenta esperada (o no se sabe cuál es), se apaga el pago con USDT', async () => {
+	const { db, d, f, now } = await usdtSetup()
+	Object.assign(d.env, { TRONDEALER_QVAPAY_ACCOUNT: 'osmelyf' })
+	assert.equal(await watchTronDealer(d, now, true), true)
+	assert.equal((await loadConfig(db as never)).usdtTron, true, 'bien: sigue encendido')
+	// Alguien con la API key cambió a dónde van los cobros
+	f.td.client.qvapay_account = 'ladron'
+	assert.equal(await watchTronDealer(d, now + 1, true), false)
+	assert.equal((await loadConfig(db as never)).usdtTron, false, 'se apagó el pago con USDT')
+	// Sin la cuenta esperada configurada, tampoco
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), usdtTron: true }, now)
+	f.td.client.qvapay_account = 'osmelyf'
+	Object.assign(d.env, { TRONDEALER_QVAPAY_ACCOUNT: '' })
+	assert.equal(await watchTronDealer(d, now + 2, true), false)
+	assert.equal((await loadConfig(db as never)).usdtTron, false)
+	// Mientras la última comprobación diga que no, no se da ninguna dirección (aunque alguien encienda el USDT)
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), usdtTron: true }, now)
+	await assert.rejects(createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now + 3, { method: 'usdt', network: 'tron' }), /no está disponible ahora/)
+	// Vuelve a estar bien (para las demás pruebas)
+	Object.assign(d.env, { TRONDEALER_QVAPAY_ACCOUNT: 'osmelyf' })
+	assert.equal(await watchTronDealer(d, now + 4, true), true)
+})
+
+test('como mucho 2 pedidos sin pagar por número (si no, unos pocos pedidos falsos dejarían la tienda agotada)', async () => {
+	const { d, now } = await setup()
+	await createOrder(d, P1000, '+53 5222 3333', 'https://terminalp2p.com', now)
+	await createOrder(d, P1000, '+53 5222 3333', 'https://terminalp2p.com', now)
+	await assert.rejects(createOrder(d, P1000, '+53 5222 3333', 'https://terminalp2p.com', now), /sin pagar/)
+	assert.ok((await createOrder(d, P1000, '+53 5222 4444', 'https://terminalp2p.com', now)).id, 'otro número, sí')
+})
+
+test('la página del pedido tiene «¿pagaste y no aparece?» (solo en USDT sin pagar) y el enlace de soporte; la tienda pide a dónde devolver', async () => {
+	const { orderHtml, storeHtml } = await import('../worker/shop-web.ts')
+	const { d, now } = await usdtSetup()
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	const html = orderHtml((await orderOf(d.env.DB, r.id))!, r.key)
+	assert.match(html, /id="hashc" >/, 'el formulario del hash a la vista')
+	assert.ok(html.includes('https://t.me/terminalp2p'))
+	const q = await createOrder(d, P1000, '+53 5222 4444', 'https://terminalp2p.com', now)
+	assert.match(orderHtml((await orderOf(d.env.DB, q.id))!, q.key), /id="hashc" hidden/, 'con QvaPay no hace falta')
+	assert.ok(storeHtml([{ id: 1, saldo: 5000, price_usd: 26.63, available: 1 }], 0, { nets: ['tron'], min: 1 }).includes('id="shRefund"'))
 })

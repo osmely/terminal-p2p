@@ -64,6 +64,8 @@ interface Env extends Omit<SimEnv, 'DB'>, Omit<ProEnv, 'DB' | 'METRICS_KEY'>, Om
 	// Topes por IP del limitador de Cloudflare (la IP es solo la llave del contador; no se guarda)
 	EVENT_LIMIT?: RateLimiter
 	PANEL_LIMIT?: RateLimiter
+	// Tienda: pedir, «pagué y no aparece» y confirmar (por IP)
+	SHOP_LIMIT?: RateLimiter
 	SIM_LIMIT?: RateLimiter
 	PRO_LIMIT?: RateLimiter
 	STATUS_LIMIT?: RateLimiter
@@ -241,6 +243,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	// El aviso de TronDealer de los pagos en USDT (firmado)
 	if (url.pathname === '/api/shop/usdt' && req.method === 'POST') return secure(await shopUsdtWebhook(req, env as unknown as ShopWebEnv, (p) => ctx.waitUntil(p)))
 	if (folderFor(url.hostname) === 'site' && (url.pathname === '/compras' || url.pathname.startsWith('/compras/') || url.pathname === '/recargas' || url.pathname.startsWith('/recargas/'))) {
+		// Cada pedido crea una factura o una dirección y reserva saldo de la tienda: con tope por IP
+		if (req.method === 'POST' && url.pathname.startsWith('/compras/') && !(await underLimit(env.SHOP_LIMIT, req))) return secure(jsonError(429, 'Demasiados intentos: espera un minuto'))
 		const r = await shopPages(req, url, env as unknown as ShopWebEnv)
 		if (r) return secure(r)
 	}

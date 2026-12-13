@@ -10,7 +10,7 @@
 import { notify, type AlertEnv } from './alerts.ts'
 import type { D1 } from './rates.ts'
 import { cleanPhone } from './sms.ts'
-import { assignAddress, deposits, USDT_NETS, usdtPrice, type TronDealerEnv, type UsdtNet } from './trondealer.ts'
+import { assignAddress, checkHash, cleanTxHash, clientConfig, deposits, USDT_NETS, usdtPrice, type TronDealerEnv, type UsdtNet } from './trondealer.ts'
 import type { CreateOfferBody, P2POffer, Requirements } from '../src/qvapay/types.ts'
 
 // El móvil que recibe la recarga, como +53XXXXXXXX: acepta espacios, guiones, +53, 53 o 0053 delante
@@ -418,6 +418,10 @@ export async function createOrder(d: ShopDeps, packageId: unknown, phoneRaw: unk
 	// Solo móviles de Cubacel: +53 y 8 cifras que empiezan por 5 (como pide la tienda de QvaPay)
 	const phone = shopPhone(phoneRaw)
 	if (!phone) throw new ShopError(400, 'Pon un móvil cubano de 8 cifras que empiece por 5 (por ejemplo 5123 4567)')
+	// Cada pedido sin pagar reserva saldo de la tienda 35 minutos: como mucho 2 por número (si no, unos pocos pedidos
+	// falsos dejarían la tienda «agotada»)
+	const unpaid = (await db.prepare("SELECT COUNT(*) AS n FROM shop_orders WHERE phone = ? AND status = 'pending'").bind(phone).first<{ n: number }>())?.n ?? 0
+	if (unpaid >= 2) throw new ShopError(429, 'Ese número ya tiene pedidos sin pagar: págalos o espera a que venzan (30 minutos)')
 	const usdt = pay.method === 'usdt'
 	const net = usdt ? (usdtNets(cfg).find((n) => n === pay.network) ?? null) : null
 	if (usdt && !net) throw new ShopError(400, 'Ese pago con USDT no está disponible ahora')
@@ -429,6 +433,8 @@ export async function createOrder(d: ShopDeps, packageId: unknown, phoneRaw: unk
 	const id = `sh-${rid(10)}`
 	const key = rid(16)
 	if (net) {
+		// Antes de dar una dirección: TronDealer sigue mandando lo cobrado a la cuenta esperada (cada 5 min como mucho)
+		if ((await watchTronDealer(d, now)) === false) throw new ShopError(503, 'El pago con USDT no está disponible ahora. Prueba con QvaPay')
 		const address = await assignAddress(d.env, net, id, d.fetcher).catch((err) => {
 			throw new ShopError(502, `No se pudo preparar el pago con USDT: ${(err as Error).message}`)
 		})
@@ -479,7 +485,8 @@ const USDT_SLACK = 0.99
  */
 export async function checkUsdtPaid(d: ShopDeps, o: Order, now: number) {
 	if (o.pay_method !== 'usdt' || !o.pay_network || !o.pay_address || o.pay_usdt === null) return false
-	if (!['pending', 'expired'].includes(o.status)) return false
+	// Pendiente, vencido o «para devolver» por un pago incompleto (nunca pagado): un pago que se completa lo revive
+	if (!(['pending', 'expired'].includes(o.status) || (o.status === 'refund' && !o.paid_at))) return false
 	const db = d.env.DB
 	const deps = await deposits(d.env, o.pay_network, o.pay_address, d.fetcher)
 	for (const p of deps.filter((x) => x.confirmed)) {
@@ -490,13 +497,75 @@ export async function checkUsdtPaid(d: ShopDeps, o: Order, now: number) {
 	await db.prepare('UPDATE shop_orders SET got_usdt = ?, seen_at = CASE WHEN ? THEN COALESCE(seen_at, ?) ELSE seen_at END, updated_at = ? WHERE id = ?').bind(got, seen ? 1 : 0, now, now, o.id).run()
 	if (got > o.got_usdt + 1e-9) await event(db, o.id, 'usdt', `Llegaron ${got} USDT de ${o.pay_usdt} (${o.pay_network === 'tron' ? 'TRON' : 'BSC'})`, now)
 	if (!(got >= o.pay_usdt * USDT_SLACK - 1e-6)) return false
-	const r = await db.prepare("UPDATE shop_orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND status IN ('pending','expired')").bind(now, now, o.id).run()
+	const r = await db.prepare("UPDATE shop_orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL AND status IN ('pending','expired','refund')").bind(now, now, o.id).run()
 	if (r.meta?.changes) {
 		await event(db, o.id, 'paid', `Pagado con ${got} USDT${o.status === 'expired' ? ' (llegó tarde)' : ''}`, now)
 		await alert(d, o, `pedido pagado con USDT: ${fmtSaldo(o.saldo)} de saldo al ${o.phone} (${got} USDT).`)
 		if (got > o.pay_usdt + 0.5) await alertOnce(d, o, 'overpaid', `el pedido de ${fmtSaldo(o.saldo)} de saldo se pagó con <b>${Math.round((got - o.pay_usdt) * 100) / 100} USDT de más</b>: hay que devolverlo${o.refund_to ? ` a ${o.refund_to}` : ''}.`, now)
 	}
 	return true
+}
+
+/**
+ * El cliente dice que pagó y no aparece: declara el hash de su transacción. TronDealer lo comprueba en la red (deja de mirar
+ * una dirección de un solo uso tras el primer barrido: un segundo pago a ella solo se ve así) y luego se mira el pedido
+ * como siempre. Como mucho uno cada 30 s y 10 por pedido. Devuelve si quedó pagado
+ */
+export async function declareHash(d: ShopDeps, id: string, key: string, txRaw: unknown, now: number) {
+	const db = d.env.DB
+	const o = await orderOf(db, id)
+	if (!o || o.view_key !== key) throw new ShopError(404, 'No encuentro ese pedido')
+	if (o.pay_method !== 'usdt' || !o.pay_network || !o.pay_address || o.paid_at) throw new ShopError(409, 'Este pedido ya no espera un pago')
+	if (!['pending', 'expired', 'refund'].includes(o.status)) throw new ShopError(409, 'Este pedido ya no espera un pago')
+	const tx = cleanTxHash(o.pay_network, txRaw)
+	if (!tx) throw new ShopError(400, o.pay_network === 'tron' ? 'El hash de TRON tiene 64 letras y números' : 'El hash de BSC empieza por 0x y tiene 66 caracteres')
+	const tries = (await db.prepare("SELECT COUNT(*) AS n, MAX(at) AS last FROM shop_events WHERE order_id = ? AND kind = 'hash'").bind(id).first<{ n: number; last: number | null }>()) ?? { n: 0, last: null }
+	if (tries.n >= 10) throw new ShopError(429, 'Ya lo intentaste muchas veces: escríbenos y lo revisamos')
+	if (tries.last && now - tries.last < 30_000) throw new ShopError(429, 'Espera unos segundos y prueba otra vez')
+	await event(db, id, 'hash', `El cliente declaró el pago ${tx}`, now)
+	const r = await checkHash(d.env, o.pay_network, o.pay_address, tx, d.fetcher).catch((err) => {
+		throw new ShopError(502, `No se pudo comprobar ahora: ${(err as Error).message}`)
+	})
+	if (!(await checkUsdtPaid(d, o, now))) return { paid: false, seen: r.credited || r.confirmations > 0 }
+	await publish(d, (await orderOf(db, id))!, now)
+	return { paid: true, seen: true }
+}
+
+/**
+ * Vigila la cuenta de la tienda en TronDealer: si ya no manda lo cobrado a la cuenta de QvaPay
+ * esperada (TRONDEALER_QVAPAY_ACCOUNT), alguien con la API key pudo desviar los cobros. Se apaga el pago con USDT y se avisa.
+ * Sin cuenta esperada configurada, tampoco se cobra con USDT. Devuelve si está bien
+ */
+// Cada 5 minutos como mucho (TronDealer barre cada 10): si alguien desviara los cobros, se corta antes del siguiente
+// barrido. En prod corre con el cron de cada minuto (sin trabajo extra); en staging, que no tiene cron, solo cuando
+// alguien usa la tienda. Entre comprobaciones devuelve el último resultado
+const WATCH_EVERY = 300_000
+let watchedAt = 0
+let watchedOk: boolean | null = null
+export async function watchTronDealer(d: ShopDeps, now: number, force = false) {
+	if (!d.env.TRONDEALER_API_KEY) return null
+	if (!force && now - watchedAt < WATCH_EVERY) return watchedOk
+	watchedAt = now
+	const db = d.env.DB
+	const cfg = await loadConfig(db)
+	const want = (d.env.TRONDEALER_QVAPAY_ACCOUNT ?? '').trim()
+	const c = await clientConfig(d.env, d.fetcher).catch(() => null)
+	if (!c) return (watchedOk = null) // sin respuesta: se mira en la próxima vuelta
+	const ok = !!want && c.active && c.payout === 'qvapay' && c.account.toLowerCase() === want.toLowerCase()
+	if (!ok && (cfg.usdtTron || cfg.usdtBsc)) {
+		await saveConfig(db, { ...cfg, usdtTron: false, usdtBsc: false }, now)
+		await alertOnce(
+			d,
+			{ id: 'usdt' },
+			`watch-${Math.floor(now / 86_400_000)}`,
+			want
+				? `⚠️ TronDealer manda lo cobrado a <b>${c.payout || '—'} ${c.account || ''}</b>, no a @${want}: <b>se apagó el pago con USDT</b>. Revisa la cuenta de TronDealer.`
+				: '⚠️ falta TRONDEALER_QVAPAY_ACCOUNT: sin saber a qué cuenta debe ir lo cobrado, <b>se apagó el pago con USDT</b>.',
+			now,
+		)
+	}
+	watchedOk = ok
+	return ok
 }
 
 // El aviso de TronDealer: «llegó un pago» (se marca visto) o «confirmado» (se comprueba en su API). Solo con la etiqueta
