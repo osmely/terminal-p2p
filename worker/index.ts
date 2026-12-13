@@ -14,7 +14,7 @@ import { collect, inCuba, isCoin, query, RANGES, withoutPro, type RatesData } fr
 import { RELAY_PREFIX, relay } from './relay.ts'
 import { clientIp, readWho, tokenPrint, whoCookie } from './session.ts'
 import { DONE_PRO_HOURS, isDoneHours, loadCompleted } from './completed.ts'
-import { shopCron, shopPages, shopWebhook, type ShopWebEnv } from './shop-web.ts'
+import { shopCron, shopPages, shopUsdtWebhook, shopWebhook, type ShopWebEnv } from './shop-web.ts'
 import { cleanupLog, hourKey, logUser } from './userlog.ts'
 import { accessOf, profileAccess, relayAccess } from './blocks.ts'
 import { cleanupIncidents, relayIncident } from './incidents.ts'
@@ -238,6 +238,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	// Plan Pro, en el dominio del terminal. Pedir facturas tiene tope
 	// Tienda de recargas: el aviso de pago de QvaPay y la página pública (en la web)
 	if (url.pathname === '/api/shop/webhook' && req.method === 'POST') return secure(await shopWebhook(req, env as unknown as ShopWebEnv, (p) => ctx.waitUntil(p)))
+	// El aviso de TronDealer de los pagos en USDT (firmado)
+	if (url.pathname === '/api/shop/usdt' && req.method === 'POST') return secure(await shopUsdtWebhook(req, env as unknown as ShopWebEnv, (p) => ctx.waitUntil(p)))
 	if (folderFor(url.hostname) === 'site' && (url.pathname === '/compras' || url.pathname.startsWith('/compras/') || url.pathname === '/recargas' || url.pathname.startsWith('/recargas/'))) {
 		const r = await shopPages(req, url, env as unknown as ShopWebEnv)
 		if (r) return secure(r)
@@ -280,7 +282,7 @@ function proMarkup(res: Response, on: boolean) {
 		.transform(res)
 }
 
-const STAGING_OPEN = new Set(['/api/shop/webhook', '/api/pro/webhook', '/pro/webhook', '/pro/telegram/webhook', '/api/p2p/feed', '/data/live-move'])
+const STAGING_OPEN = new Set(['/api/shop/webhook', '/api/shop/usdt', '/api/pro/webhook', '/pro/webhook', '/pro/telegram/webhook', '/api/p2p/feed', '/data/live-move'])
 // La mini app de Telegram se abre en un visor del propio Telegram, que no sabe pedir la contraseña: en staging quedan
 // abiertas su página y lo público que lee (el libro, el histórico y la librería del gráfico, lo mismo que en producción)
 const MINI_OPEN = new Set(['/mini', '/mini/', '/mini/mini.js', '/data/book', '/data/rates', '/favicon.svg', '/vendor/lightweight-charts.js'])

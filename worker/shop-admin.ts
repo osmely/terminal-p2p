@@ -3,8 +3,9 @@
 // las acciones. Las acciones las recibe el panel (worker/pro.ts) y vuelven con su aviso
 import { pageHead, panel } from './admin.ts'
 import { inCuba } from './rates.ts'
-import { adminAction, availability, cleanConfig, followPrices, listPackages, loadConfig, orderOf, payOf, saveConfig, savePackage, ShopError, storeBalance, type Order } from './shop.ts'
+import { adminAction, availability, cleanConfig, enforceFloors, followPrices, listPackages, loadConfig, orderOf, payOf, saveConfig, ShopError, storeBalance, type Order } from './shop.ts'
 import { shopDeps, type ShopWebEnv } from './shop-web.ts'
+import { explorer } from './trondealer.ts'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const n2 = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
@@ -41,26 +42,26 @@ export async function shopAction(env: ShopWebEnv, action: string, f: FormData, n
 	try {
 		if (action === 'shop-config') {
 			const c = cleanConfig(
-				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers'), follow: f.get('follow') === '1', discountPct: s('discountPct'), minMarginPct: s('minMarginPct'), payFollow: f.get('payFollow') === '1', payBelow: s('payBelow') },
+				{ on: f.get('on') === '1', release: s('release'), autoReleaseMin: s('autoReleaseMin'), payRate: s('payRate'), minOps: s('minOps'), minRating: s('minRating'), minDays: s('minDays'), publishMin: s('publishMin'), maxOffers: s('maxOffers'), discountPct: s('discountPct'), minMarginPct: s('minMarginPct'), payFollow: f.get('payFollow') === '1', payBelow: s('payBelow'), usdtTron: f.get('usdtTron') === '1', usdtBsc: f.get('usdtBsc') === '1', usdtMin: s('usdtMin'), usdtFee: f.get('usdtFee') === '1' },
 				await loadConfig(db),
 			)
 			if (typeof c === 'string') return bad(c)
 			await saveConfig(db, c, now)
-			if (c.follow || c.payFollow) await followPrices(shopDeps(env), now, true)
+			// Con otro precio de pago o margen, ningún paquete queda por debajo de su piso
+			await enforceFloors(shopDeps(env), c, now)
+			await followPrices(shopDeps(env), now, true)
 			const c2 = await loadConfig(db)
 			c.payRate = c2.payRate
 			return ok(`Tienda ${c.on ? '<b>abierta</b>' : '<b>cerrada</b>'} · paga ${c.payRate} de saldo por QUSD · liberación ${c.release === 'manual' ? 'manual' : 'automática'}.`)
 		}
 		if (action === 'shop-follow') {
 			const r = await followPrices(shopDeps(env), now, true)
-			if (!r) return bad((await loadConfig(db)).follow ? 'No pude leer los precios de la tienda de QvaPay ahora. Prueba en un rato.' : 'Seguir los precios de QvaPay está apagado en la configuración.')
+			if (!r) return bad('No pude leer los precios de la tienda de QvaPay ahora. Prueba en un rato.')
 			const pay = r.pay ? ` · @skymind pide ${n2(r.pay.ref)} de saldo por QUSD: la tienda pide ${n2(r.pay.rate)}` : ''
 			return ok(`${r.ref ? `Precios de QvaPay leídos: ${r.changed ? `${r.changed} paquete${r.changed === 1 ? '' : 's'} cambiaron de precio` : 'ningún precio cambió'}` : 'Precios de QvaPay sin leer'}${pay}.`)
 		}
-		if (action === 'shop-package') {
-			await savePackage(db, { id: Number(s('id')) || undefined, saldo: s('saldo'), price_usd: s('price'), active: f.get('active') === '1' }, now)
-			return ok(`Paquete de ${n2(Number(s('saldo')))} de saldo guardado.`)
-		}
+		// Los paquetes y sus precios salen solos de la tienda de QvaPay: no se editan a mano
+		if (action === 'shop-package') return bad('Los paquetes y sus precios son automáticos: salen de la tienda de QvaPay.')
 		if (action === 'shop-order') {
 			const id = s('id')
 			await adminAction(shopDeps(env), id, s('do'), s('note'), now)
@@ -112,7 +113,6 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		'Configuración',
 		`<form method="post" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start"><input type="hidden" name="action" value="shop-config">
 		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="on" value="1" style="width:18px;height:18px"${cfg.on ? ' checked' : ''}><b>Tienda abierta</b> <span class="note">La página /compras acepta pedidos</span></label>
-		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="follow" value="1" style="width:18px;height:18px"${cfg.follow ? ' checked' : ''}><b>Precios según la tienda de QvaPay</b> <span class="note">Se leen cada hora; los paquetes que ella no tiene, a mano</span></label>
 		${field('discountPct', 'Más barato que QvaPay', num('discountPct', cfg.discountPct, '0.1'), 'Por ciento por debajo de su precio')}
 		${field('minMarginPct', 'Margen mínimo (%)', num('minMarginPct', cfg.minMarginPct, '0.1'), 'Lo menos que se gana sobre lo que paga la tienda. Si QvaPay menos el descuento deja menos, el precio sube hasta aquí')}
 		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="payFollow" value="1" style="width:18px;height:18px"${cfg.payFollow ? ' checked' : ''}><b>Lo que paga sigue a @skymind</b> <span class="note">Cada hora, de sus ofertas en el feed${cfg.payRef ? ` · ahora pide ${n2(cfg.payRef)}` : ''}</span></label>
@@ -123,27 +123,27 @@ export async function shopPage(env: ShopWebEnv, flash: string, now: number, url:
 		${field('minDays', 'Requisito: antigüedad', sel('minDays', [0, 7, 30, 90, 180, 365], cfg.minDays, (v) => (v ? `${v} días o más` : 'Sin requisito')), 'Días de la cuenta')}
 		${field('publishMin', 'Publicada sin que la tomen', num('publishMin', cfg.publishMin), 'Minutos; luego se quita y queda para devolver')}
 		${field('maxOffers', 'Ofertas a la vez', num('maxOffers', cfg.maxOffers), 'Las que deja QvaPay en la cuenta de la tienda; los demás pedidos esperan en cola')}
+		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="usdtTron" value="1" style="width:18px;height:18px"${cfg.usdtTron ? ' checked' : ''}><b>USDT por TRON</b> <span class="note">TronDealer${env.TRONDEALER_API_KEY ? '' : ' · falta la API key'}</span></label>
+		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="usdtBsc" value="1" style="width:18px;height:18px"${cfg.usdtBsc ? ' checked' : ''}><b>USDT por BSC</b> <span class="note">TronDealer</span></label>
+		${field('usdtMin', 'USDT desde (USD)', num('usdtMin', cfg.usdtMin, '0.01'), 'Paquetes más baratos, solo con QvaPay')}
+		<label style="flex:1 1 100%;display:flex;gap:10px;align-items:center"><input type="checkbox" name="usdtFee" value="1" style="width:18px;height:18px"${cfg.usdtFee ? ' checked' : ''}><b>Sumar la comisión de TronDealer al precio en USDT</b> <span class="note">0.4 % (mínimo 0.30 bajo 10 USD). Con el envío a QvaPay no la cobra</span></label>
 		${field('release', 'Liberación', `<select name="release"><option value="manual"${cfg.release === 'manual' ? ' selected' : ''}>Manual (desde aquí)</option><option value="auto"${cfg.release === 'auto' ? ' selected' : ''}>Automática</option></select>`, 'Automática: al confirmar el cliente o al pasar el tiempo sin queja')}
 		${field('autoReleaseMin', 'Liberación automática a los', num('autoReleaseMin', cfg.autoReleaseMin), 'Minutos sin queja')}
 		<div style="flex:1 1 100%"><button>Guardar</button></div></form>`,
 	)
 
 	const refAt = Math.max(0, ...packs.map((p) => p.ref_at ?? 0))
-	const grid = 'display:grid;grid-template-columns:110px 120px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:8px 14px'
+	// Solo lectura: los paquetes son los de la tienda de QvaPay y su precio se calcula solo cada hora
 	const pkRow = (p: (typeof packs)[number]) => {
 		const pay = payOf(p.saldo, cfg)
 		const a = avail.find((x) => x.id === p.id)?.available
-		return `<tr><td colspan="5" style="padding:0"><form method="post" style="${grid}"><input type="hidden" name="action" value="shop-package"><input type="hidden" name="id" value="${p.id}">
-			<input name="saldo" type="number" value="${p.saldo}" title="Saldo"><input name="price" type="number" step="0.01" value="${p.price_usd}" title="Precio para el cliente (USD)">
-			<span class="note" style="white-space:normal;line-height:1.3">${cfg.follow ? (p.ref_usd != null ? `QvaPay <b>${n2(p.ref_usd)}</b> · ` : 'QvaPay no lo tiene: a mano · ') : ''}paga ${n2(pay)} QUSD · margen <b>${n2(p.price_usd - pay)}</b> · ${a ? '<b class="ok">a la venta</b>' : p.active ? 'sin saldo en la tienda' : 'apagado'}</span>
-			<label class="note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="active" value="1"${p.active ? ' checked' : ''}>activo</label><button class="ghost">Guardar</button></form></td></tr>`
+		const state = a ? '<b class="ok">a la venta</b>' : !p.active ? 'QvaPay no lo vende' : p.price_usd < pay ? '<b class="bad">no cubre el costo</b>' : 'sin saldo en la tienda'
+		return `<tr><td class="mono">${n2(p.saldo)}</td><td class="mono">${p.ref_usd != null ? n2(p.ref_usd) : '—'}</td><td class="mono"><b>${n2(p.price_usd)}</b></td><td class="mono">${n2(pay)}</td><td class="mono">${n2(p.price_usd - pay)}</td><td>${state}</td></tr>`
 	}
 	const packagesPanel = panel(
 		'Paquetes',
-		`<div class="wrap"><table><thead><tr><th style="text-align:left" colspan="5">Saldo · precio para el cliente (USD)</th></tr></thead><tbody>${packs.map(pkRow).join('')}
-		<tr><td colspan="5" style="padding:0"><form method="post" style="${grid}"><input type="hidden" name="action" value="shop-package">
-			<input name="saldo" type="number" placeholder="Saldo" required><input name="price" type="number" step="0.01" placeholder="USD" required><span class="note">Nuevo paquete</span><input type="hidden" name="active" value="1"><span></span><button>Añadir</button></form></td></tr></tbody></table></div>`,
-		{ flush: true, actions: cfg.follow || cfg.payFollow ? `<form method="post"><input type="hidden" name="action" value="shop-follow"><button class="ghost">Leer precios de QvaPay</button></form>` : '', sub: `${cfg.follow ? `Precio ${n2(cfg.discountPct)}% por debajo de la tienda de QvaPay${refAt ? ` (leído ${ago(now - refAt)})` : ''}. ` : ''}Lo que paga la tienda sale del saldo y de los ${n2(cfg.payRate)} de saldo por QUSD de la configuración. Un paquete se vende si la tienda tiene saldo para su oferta.` },
+		`<div class="wrap"><table><thead><tr><th>Saldo</th><th>QvaPay</th><th>Cliente</th><th>Paga</th><th>Margen</th><th></th></tr></thead><tbody>${packs.map(pkRow).join('') || '<tr><td colspan="6" class="empty">Aún no se leyó la tienda de QvaPay</td></tr>'}</tbody></table></div>`,
+		{ flush: true, actions: `<form method="post"><input type="hidden" name="action" value="shop-follow"><button class="ghost">Leer precios de QvaPay</button></form>`, sub: `Automáticos: los de la tienda de QvaPay, ${n2(cfg.discountPct)}% más baratos${refAt ? ` (leído ${ago(now - refAt)})` : ''}, nunca por debajo de lo que paga la tienda más el ${n2(cfg.minMarginPct)}%. Un paquete se vende si la tienda tiene saldo para su oferta.` },
 	)
 	return `${pageHead('Tienda de recargas', 'Recargas de saldo ETECSA en terminalp2p.com/compras. Como la tienda de QvaPay: cada pedido es una oferta en el P2P con el número del cliente, y la cumple quien la toma.', '<a class="btn" href="https://terminalp2p.com/compras" target="_blank" rel="noopener">Ver la tienda</a>')}${flash}${cards}${attentionPanel}${ordersPanel}${configPanel}${packagesPanel}`
 }
@@ -166,7 +166,11 @@ async function orderPage(env: ShopWebEnv, flash: string, id: string, now: number
 			${kv('Saldo', `${n2(o.saldo)} al <span class="mono">${esc(o.phone)}</span>`)}
 			${kv('Cliente paga', `${n2(o.price_usd)} USD${o.payer ? ` · @${esc(o.payer)}` : ''}`)}
 			${kv('La tienda paga', `${n2(o.pay_qusd)} QUSD · margen ${n2(o.price_usd - o.pay_qusd)}`)}
-			${kv('Factura', o.invoice_url ? `<a href="${esc(o.invoice_url)}" target="_blank" rel="noopener">${esc(o.invoice ?? 'ver')}</a>` : '—')}
+			${o.pay_method === 'usdt' && o.pay_network && o.pay_address
+				? `${kv('Pago', `USDT por ${o.pay_network === 'tron' ? 'TRON' : 'BSC'} · llegó <b>${n2(o.got_usdt)}</b> de ${n2(o.pay_usdt ?? 0)}`)}
+			${kv('Dirección', `<a class="mono" href="${esc(explorer(o.pay_network, 'address', o.pay_address))}" target="_blank" rel="noopener">${esc(o.pay_address.slice(0, 10))}…</a>`)}
+			${kv('Devolver a', esc(o.refund_to ?? '—'))}`
+				: kv('Factura', o.invoice_url ? `<a href="${esc(o.invoice_url)}" target="_blank" rel="noopener">${esc(o.invoice ?? 'ver')}</a>` : '—')}
 			${kv('Oferta P2P', o.offer ? `<a class="mono" href="https://www.qvapay.com/p2p/${esc(o.offer)}" target="_blank" rel="noopener">${esc(o.offer.slice(0, 8))}…</a>${env.STAGING === '1' ? ' · privada (staging)' : ''}${offer ? ` · en QvaPay: <b>${esc(offer.status)}</b>` : ''}${offer?.tx_id ? ` · ref. ${esc(String(offer.tx_id))}` : ''}` : '—')}
 			${kv('Lo manda', o.supplier || peer ? `<a href="/admin/pro?u=${encodeURIComponent(o.supplier ?? peer ?? '')}">@${esc(o.supplier ?? peer ?? '')}</a>` : '—')}
 			${kv('Lo dejaron', o.tried ? esc(o.tried.split(',').map((x) => `@${x}`).join(', ')) : '—')}

@@ -4,7 +4,10 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { CreateOfferBody, P2POffer } from '../src/qvapay/types.ts'
-import { adminAction, availability, cleanConfig, confirm, createOrder, DEFAULTS, followPrices, shopPhone, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import { adminAction, availability, checkUsdtPaid, cleanConfig, confirm, createOrder, DEFAULTS, enforceFloors, floorOf, followPrices, shopPhone, skymindRate, listPackages, loadConfig, qvapayPrices, orderOf, payOf, saveConfig, savePackage, tick, type ShopDeps, type ShopQp } from '../worker/shop.ts'
+import { shopUsdtWebhook } from '../worker/shop-web.ts'
+import { usdtPrice, validSignature } from '../worker/trondealer.ts'
+import { hex, hmac } from '../worker/crypto.ts'
 
 function memD1() {
 	const db = new DatabaseSync(':memory:')
@@ -50,7 +53,18 @@ function fakeQp(balance = 100) {
 		},
 		getChat: async () => [],
 	}
+	// TronDealer de mentira: una dirección por etiqueta y los pagos que «llegan» a cada una
+	const td = { deposits: new Map<string, Record<string, unknown>[]>(), assigned: [] as string[] }
 	const fetcher = (async (url: string, init: RequestInit) => {
+		if (url.startsWith('https://www.trondealer.com/')) {
+			const b = JSON.parse(String(init.body))
+			if (url.endsWith('/wallets/assign')) {
+				td.assigned.push(`${url.includes('/tron/') ? 'tron' : 'bsc'} ${b.label} ${b.single_use}`)
+				const address = url.includes('/tron/') ? `T${'A'.repeat(23)}${b.label.slice(3)}` : `0x${'ab'.repeat(15)}0000000000`
+				return Response.json({ success: true, wallet: { address, label: b.label, single_use: true } }, { status: 201 })
+			}
+			if (url.endsWith('/wallets/transactions')) return Response.json({ success: true, transactions: td.deposits.get(b.address) ?? [] })
+		}
 		if (url.endsWith('/v2/create_invoice')) {
 			const b = JSON.parse(String(init.body))
 			calls.push(`invoice ${b.amount} ${b.webhook}`)
@@ -61,7 +75,7 @@ function fakeQp(balance = 100) {
 	}) as typeof fetch
 	// Alguien toma la oferta, la marca pagada o se va
 	const take = (u: string, who = 'pepe') => Object.assign(offers.get(u)!, { status: 'processing', Peer: { uuid: `u-${who}`, username: who } })
-	return { qp, calls, created, offers, paid, fetcher, store, take }
+	return { qp, calls, created, offers, paid, fetcher, store, take, td }
 }
 
 async function setup(balance = 100) {
@@ -261,26 +275,40 @@ test('precios de QvaPay: solo los planes de saldo, por cantidad de saldo', async
 	assert.equal(await qvapayPrices(catalogFetch({ offers: [] })), null)
 })
 
-test('seguir a QvaPay: su precio menos el descuento, nunca por debajo del mínimo, lo que ella no tiene queda a mano, una vez por hora', async () => {
+test('seguir a QvaPay: su precio menos el descuento, nunca por debajo del mínimo; lo que ella no vende se apaga y lo nuevo se añade; una vez por hora', async () => {
 	const { db, d, now } = await setup()
 	await savePackage(db as never, { saldo: 3000, price_usd: 12.99 }, now)
 	d.fetcher = catalogFetch(CATALOG)
 	const r = await followPrices(d, now)
-	assert.equal(r?.changed, 2)
-	const by = async () => Object.fromEntries((await listPackages(db as never, true)).map((p) => [p.saldo, [p.price_usd, p.ref_usd]]))
-	assert.deepEqual(await by(), { 1000: [4.94, 5.1], 3000: [12.99, null], 5000: [24.25, 25] })
+	assert.equal(r?.changed, 4)
+	const by = async () => Object.fromEntries((await listPackages(db as never, true)).map((p) => [p.saldo, [p.price_usd, p.ref_usd, p.active]]))
+	// El de 3,000 no lo vende QvaPay: se apaga (no hay paquetes a mano). El de 500 sí lo vende: se añade
+	assert.deepEqual(await by(), { 500: [2.52, 2.6, 1], 1000: [4.94, 5.1, 1], 3000: [12.99, null, 0], 5000: [24.25, 25, 1] })
 	// Antes de la hora no vuelve a leer
 	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 9 }] })
 	assert.equal(await followPrices(d, now + 60_000), null)
-	// QvaPay baja tanto que perdería: se queda en lo que paga la tienda más el margen
-	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 2 }] })
+	// QvaPay baja tanto que perdería: se queda en lo que paga la tienda más el margen. Y QvaPay empieza a vender el de
+	// 3,000: se enciende con su precio; deja de vender el de 5,000: se apaga
+	d.fetcher = catalogFetch({ offers: [{ name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 1000, price: 2 }, { name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 3000, price: 16 }] })
 	await followPrices(d, now + 3_700_000)
 	const cfg = await loadConfig(db as never)
-	const floor = Math.ceil(payOf(1000, cfg) * (100 + cfg.minMarginPct) - 1e-6) / 100
-	assert.deepEqual((await by())[1000], [floor, 2])
-	// Apagado (y sin seguir a @skymind): no toca nada
+	const after = await by()
+	assert.deepEqual(after[1000], [floorOf(1000, cfg), 2, 1])
+	assert.deepEqual(after[3000], [Math.max(15.52, floorOf(3000, cfg)), 16, 1])
+	assert.deepEqual(after[5000][2], 0)
+	// Seguir a QvaPay no se puede apagar: no hay precios a mano
 	await saveConfig(db as never, { ...(await loadConfig(db as never)), follow: false, payFollow: false }, now)
-	assert.equal(await followPrices(d, now + 9_000_000, true), null)
+	assert.equal((await loadConfig(db as never)).follow, true)
+})
+
+test('un paquete nuevo en la tienda de QvaPay se añade solo, con su precio automático', async () => {
+	const { db, d, now } = await setup()
+	d.fetcher = catalogFetch({ offers: [...(CATALOG as { offers: unknown[] }).offers, { name: 'PLAN de SALDO', sub_type: 'P2P', external_amount: 360, price: 1.9 }] })
+	await followPrices(d, now, true)
+	const p = (await listPackages(db as never)).find((x) => x.saldo === 360)!
+	const cfg = await loadConfig(db as never)
+	assert.equal(p.price_usd, Math.max(1.84, floorOf(360, cfg)))
+	assert.equal(p.ref_usd, 1.9)
 })
 
 test('lo que paga la tienda sigue a @skymind: su mediana de las últimas 6 h menos payBelow; sin datos, queda', async () => {
@@ -377,4 +405,136 @@ test('en staging la oferta de la tienda sale privada (para probar sin que la tom
 	await tick(d, now)
 	assert.ok((await orderOf(db as never, id))!.offer)
 	assert.equal(f.created.at(-1)!.private, 1)
+})
+
+
+// ── Pago con USDT (TronDealer) ────────────────────────────────────────
+
+async function usdtSetup() {
+	const x = await setup()
+	Object.assign(x.d.env, { TRONDEALER_API_KEY: 'td_prueba', TRONDEALER_WEBHOOK_SECRET: 'secreto' })
+	await saveConfig(x.db as never, { ...(await loadConfig(x.db as never)), usdtTron: true, usdtMin: 10 }, x.now)
+	return x
+}
+const tx = (id: string, amount: string, status = 'confirmed', asset = 'USDT') => ({ tx_id: id, event_index: 0, asset, amount, status, to_address: undefined })
+
+test('USDT: el mismo precio que en USD; con la comisión de TronDealer encendida, 0.4 % (mínimo 0.30 bajo 10 USD)', () => {
+	assert.equal(usdtPrice(21.99), 21.99)
+	assert.equal(usdtPrice(21.99, true), 22.08)
+	assert.equal(usdtPrice(4.49, true), 4.79)
+	assert.equal(usdtPrice(100, true), 100.4)
+})
+
+test('USDT: el pedido pide una dirección de un solo uso con su id, en una red abierta y desde el mínimo', async () => {
+	const { d, f, now } = await usdtSetup()
+	await assert.rejects(createOrder(d, P1000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' }), /desde 10 USD/)
+	await assert.rejects(createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'bsc' }), /no está disponible/, 'BSC cerrada')
+	await assert.rejects(createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron', refundTo: '<script>' }), /usuario de QvaPay/)
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron', refundTo: '@cliente' })
+	assert.deepEqual(f.td.assigned, [`tron ${r.id} true`])
+	const o = (await orderOf(d.env.DB, r.id))!
+	assert.equal(o.pay_method, 'usdt')
+	assert.equal(o.pay_usdt, 21.99, 'sin recargo: lo mismo que en USD')
+	assert.equal(o.invoice, null, 'sin factura de QvaPay')
+	assert.equal(o.refund_to, '@cliente')
+	assert.ok(!f.calls.some((c) => c.startsWith('invoice')))
+})
+
+test('USDT: solo cuenta lo confirmado; un pago repetido no suma dos veces; con el monto, se paga y se publica', async () => {
+	const { d, f, now } = await usdtSetup()
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	const addr = (await orderOf(d.env.DB, r.id))!.pay_address!
+	f.td.deposits.set(addr, [tx('aa', '21.99', 'detected')])
+	await tick(d, now + 60_000)
+	let o = (await orderOf(d.env.DB, r.id))!
+	assert.equal(o.status, 'pending', 'visto, aún sin confirmar')
+	assert.ok(o.seen_at)
+	f.td.deposits.set(addr, [tx('aa', '20', 'confirmed'), tx('bb', '5', 'detected', 'TRX')])
+	await checkUsdtPaid(d, o, now + 70_000)
+	await checkUsdtPaid(d, (await orderOf(d.env.DB, r.id))!, now + 80_000)
+	o = (await orderOf(d.env.DB, r.id))!
+	assert.equal(o.got_usdt, 20, 'el mismo pago dos veces cuenta una; TRX no cuenta')
+	assert.equal(o.status, 'pending', '20 de 21.99: falta')
+	f.td.deposits.set(addr, [tx('aa', '20', 'confirmed'), tx('cc', '1.8', 'swept')])
+	await tick(d, now + 90_000)
+	o = (await orderOf(d.env.DB, r.id))!
+	assert.equal(o.got_usdt, 21.8)
+	assert.equal(o.status, 'published', '21.80 de 21.99 entra en la tolerancia (comisión del exchange): pagado y publicado')
+	assert.equal(f.created.at(-1)?.receive, 5000)
+})
+
+test('USDT: vence con un pago incompleto → para devolver; sin pago → vence, y si paga tarde, se cumple', async () => {
+	const { d, f, now } = await usdtSetup()
+	const a = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	const b = await createOrder(d, P5000, '+53 5222 4444', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	f.td.deposits.set((await orderOf(d.env.DB, a.id))!.pay_address!, [tx('dd', '10')])
+	await tick(d, now + 36 * 60_000)
+	assert.equal((await orderOf(d.env.DB, a.id))!.status, 'refund')
+	assert.equal((await orderOf(d.env.DB, b.id))!.status, 'expired')
+	// Paga tarde: el aviso «confirmado» lo revive
+	f.td.deposits.set((await orderOf(d.env.DB, b.id))!.pay_address!, [tx('ee', '21.99')])
+	const ob = (await orderOf(d.env.DB, b.id))!
+	assert.equal(await checkUsdtPaid(d, ob, now + 40 * 60_000), true)
+	assert.equal((await orderOf(d.env.DB, b.id))!.status, 'paid')
+})
+
+test('USDT: el aviso de TronDealer solo vale firmado, y solo para la dirección del pedido', async () => {
+	const { d, f, now } = await usdtSetup()
+	const r = await createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now, { method: 'usdt', network: 'tron' })
+	const addr = (await orderOf(d.env.DB, r.id))!.pay_address!
+	f.td.deposits.set(addr, [tx('ff', '21.99')])
+	const env = d.env as never
+	const post = async (body: unknown, sig?: string) => {
+		const raw = JSON.stringify(body)
+		const s = sig ?? `sha256=${hex(await hmac('secreto', raw))}`
+		const jobs: Promise<unknown>[] = []
+		const realFetch = globalThis.fetch
+		globalThis.fetch = f.fetcher
+		try {
+			const res = await shopUsdtWebhook(new Request('https://terminalp2p.com/api/shop/usdt', { method: 'POST', body: raw, headers: { 'x-signature-256': s } }), env, (p) => void jobs.push(p))
+			await Promise.all(jobs)
+			return res.status
+		} finally {
+			globalThis.fetch = realFetch
+		}
+	}
+	assert.equal(await validSignature('secreto', 'x', `sha256=${hex(await hmac('secreto', 'x'))}`), true)
+	assert.equal(await post({ event: 'transaction.confirmed', data: { wallet_label: r.id, to_address: addr } }, 'sha256=' + '0'.repeat(64)), 401)
+	assert.equal((await orderOf(d.env.DB, r.id))!.status, 'pending', 'sin firma válida no se mira nada')
+	assert.equal(await post({ event: 'transaction.confirmed', data: { wallet_label: r.id, to_address: 'TOtraDireccionQueNoEsDelPedido000' } }), 200)
+	assert.equal((await orderOf(d.env.DB, r.id))!.status, 'pending', 'otra dirección: se ignora')
+	assert.equal(await post({ event: 'transaction.confirmed', data: { wallet_label: r.id, to_address: addr } }), 200)
+	assert.equal((await orderOf(d.env.DB, r.id))!.status, 'paid')
+})
+
+
+// ── Nunca a pérdida ───────────────────────────────────────────────────
+
+test('si el saldo se encarece, ningún paquete se vende por debajo de lo que paga la tienda, y los de precio a mano suben solos', async () => {
+	const { db, d, f, now } = await setup()
+	// El saldo se encarece: la tienda paga 197.2 de saldo por QUSD (como en prod el 13 dic) y ya no sigue a @skymind
+	await saveConfig(db as never, { ...(await loadConfig(db as never)), payRate: 197.2, payFollow: false }, now)
+	const cfg = await loadConfig(db as never)
+	// 5,000 a 21.99: cuesta 25.36 → no se vende; tampoco se puede pedir
+	const av = await availability(d, now, true)
+	assert.deepEqual(av.map((p) => [p.saldo, p.price_usd, p.pay_qusd, p.available]), [[1000, 4.49, 5.08, 0], [5000, 21.99, 25.36, 0]])
+	await assert.rejects(createOrder(d, P5000, '+53 5222 3333', 'https://terminalp2p.com', now), /agotó/)
+	// La vuelta de precios los sube al piso (costo + 5 %) aunque no pueda leer los precios de QvaPay
+	f.fetcher = (async () => new Response('caído', { status: 503 })) as typeof fetch
+	d.fetcher = f.fetcher
+	await followPrices(d, now + 1, true)
+	const after = await listPackages(db as never)
+	assert.deepEqual(after.map((p) => [p.saldo, p.price_usd]), [[1000, floorOf(1000, cfg)], [5000, floorOf(5000, cfg)]])
+	assert.equal(floorOf(5000, cfg), 26.63)
+	assert.ok((await availability(d, now + 2, true)).every((p) => p.price_usd >= p.pay_qusd))
+	// Una segunda vuelta no los toca ni avisa otra vez
+	assert.equal(await enforceFloors(d, cfg, now + 3), 0)
+})
+
+test('un paquete no se guarda por debajo de su piso (lo que paga la tienda más el margen mínimo)', async () => {
+	const { db, now } = await setup()
+	const cfg = await loadConfig(db as never)
+	await assert.rejects(savePackage(db as never, { saldo: 3000, price_usd: payOf(3000, cfg) }, now), /margen mínimo/)
+	await savePackage(db as never, { saldo: 3000, price_usd: floorOf(3000, cfg) }, now)
+	assert.ok((await listPackages(db as never)).some((p) => p.saldo === 3000))
 })

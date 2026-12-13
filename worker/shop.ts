@@ -10,6 +10,7 @@
 import { notify, type AlertEnv } from './alerts.ts'
 import type { D1 } from './rates.ts'
 import { cleanPhone } from './sms.ts'
+import { assignAddress, deposits, USDT_NETS, usdtPrice, type TronDealerEnv, type UsdtNet } from './trondealer.ts'
 import type { CreateOfferBody, P2POffer, Requirements } from '../src/qvapay/types.ts'
 
 // El móvil que recibe la recarga, como +53XXXXXXXX: acepta espacios, guiones, +53, 53 o 0053 delante
@@ -51,11 +52,17 @@ export interface ShopConfig {
 	payFollow: boolean
 	payBelow: number
 	payRef?: number
+	// Pago con USDT (TronDealer): por TRON (TRC20) y/o por BSC (BEP20), en paquetes desde usdtMin USD. usdtFee: sumar al
+	// precio la comisión de TronDealer (con el barrido a QvaPay no la cobra: apagado)
+	usdtTron: boolean
+	usdtBsc: boolean
+	usdtMin: number
+	usdtFee: boolean
 }
-export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 260, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, discountPct: 3, minMarginPct: 5, payFollow: true, payBelow: 5 }
+export const DEFAULTS: ShopConfig = { on: false, release: 'manual', autoReleaseMin: 30, payRate: 260, minOps: 25, minRating: 4.5, minDays: 30, publishMin: 30, maxOffers: 2, follow: true, discountPct: 3, minMarginPct: 5, payFollow: true, payBelow: 5, usdtTron: false, usdtBsc: false, usdtMin: 1, usdtFee: false }
 const ALLOWED = { minOps: [0, 5, 10, 25, 50, 100], minRating: [0, 4, 4.5], minDays: [0, 7, 30, 90, 180, 365] }
 
-export interface ShopEnv extends AlertEnv {
+export interface ShopEnv extends AlertEnv, TronDealerEnv {
 	DB: D1
 	SHOP_QP_TOKEN?: string
 	QVAPAY_APP_ID?: string
@@ -109,6 +116,14 @@ export interface Order {
 	confirmed_at: number | null
 	updated_at: number
 	note: string | null
+	// Pago: con factura de QvaPay o con USDT (dirección de TronDealer de un solo uso, en TRON o BSC)
+	pay_method: 'qvapay' | 'usdt'
+	pay_network: UsdtNet | null
+	pay_address: string | null
+	pay_usdt: number | null
+	got_usdt: number
+	seen_at: number | null
+	refund_to: string | null
 }
 
 // Lo que la tienda usa de QvaPay con el token de su cuenta (src/qvapay/client.ts)
@@ -138,8 +153,9 @@ export class ShopError extends Error {
 
 export async function loadConfig(db: D1): Promise<ShopConfig> {
 	const r = await db.prepare('SELECT json FROM shop_config WHERE id = 1').first<{ json: string }>().catch(() => null)
+	// Los precios siempre siguen a la tienda de QvaPay (no hay paquetes ni precios a mano)
 	try {
-		return { ...DEFAULTS, ...(r ? (JSON.parse(r.json) as Partial<ShopConfig>) : {}) }
+		return { ...DEFAULTS, ...(r ? (JSON.parse(r.json) as Partial<ShopConfig>) : {}), follow: true }
 	} catch {
 		return { ...DEFAULTS }
 	}
@@ -156,12 +172,16 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 		minDays: n('minDays'),
 		publishMin: Math.round(n('publishMin')),
 		maxOffers: Math.round(n('maxOffers')),
-		follow: b.follow === undefined ? prev.follow : b.follow === true || b.follow === '1',
+		follow: true,
 		discountPct: Math.round(n('discountPct') * 10) / 10,
 		minMarginPct: Math.round(n('minMarginPct') * 10) / 10,
 		payFollow: b.payFollow === undefined ? prev.payFollow : b.payFollow === true || b.payFollow === '1',
 		payBelow: Math.round(n('payBelow') * 10) / 10,
 		...(prev.payRef ? { payRef: prev.payRef } : {}),
+		usdtTron: b.usdtTron === undefined ? prev.usdtTron : b.usdtTron === true || b.usdtTron === '1',
+		usdtBsc: b.usdtBsc === undefined ? prev.usdtBsc : b.usdtBsc === true || b.usdtBsc === '1',
+		usdtMin: Math.round(n('usdtMin') * 100) / 100,
+		usdtFee: b.usdtFee === undefined ? prev.usdtFee : b.usdtFee === true || b.usdtFee === '1',
 	}
 	if (!(c.autoReleaseMin >= 1 && c.autoReleaseMin <= 1440)) return 'La liberación automática: de 1 a 1,440 minutos'
 	if (!(c.payRate >= 150 && c.payRate <= 400)) return 'Lo que paga la tienda: de 150 a 400 de saldo por QUSD'
@@ -171,6 +191,7 @@ export function cleanConfig(b: Record<string, unknown>, prev: ShopConfig): ShopC
 	if (!(c.discountPct >= 0 && c.discountPct <= 30)) return 'Más barato que QvaPay: de 0 a 30 por ciento'
 	if (!(c.payBelow >= 0 && c.payBelow <= 50)) return 'Por debajo de @skymind: de 0 a 50 de saldo por QUSD'
 	if (!(c.minMarginPct >= 0 && c.minMarginPct <= 100)) return 'El margen mínimo: de 0 a 100 por ciento'
+	if (!(c.usdtMin >= 1 && c.usdtMin <= 1000)) return 'El mínimo para pagar con USDT: de 1 a 1,000 USD'
 	return c
 }
 export const saveConfig = (db: D1, c: ShopConfig, now: number) =>
@@ -178,6 +199,8 @@ export const saveConfig = (db: D1, c: ShopConfig, now: number) =>
 
 // Lo que la tienda paga por un paquete: el saldo al precio de la tienda, redondeado arriba al céntimo
 export const payOf = (saldo: number, c: ShopConfig) => Math.ceil((saldo / c.payRate) * 100 - 1e-9) / 100
+// El piso de un paquete: lo que paga la tienda más el margen mínimo, redondeado arriba al céntimo. Nunca se vende por debajo
+export const floorOf = (saldo: number, c: ShopConfig) => Math.ceil(payOf(saldo, c) * (100 + c.minMarginPct) - 1e-6) / 100
 
 export const listPackages = async (db: D1, all = false) =>
 	(await db.prepare(`SELECT * FROM shop_packages ${all ? '' : 'WHERE active = 1'} ORDER BY saldo`).all<Package>()).results ?? []
@@ -185,8 +208,9 @@ export async function savePackage(db: D1, p: { id?: number; saldo: unknown; pric
 	const saldo = Math.round(Number(p.saldo))
 	const price = Math.round(Number(p.price_usd) * 100) / 100
 	if (!(saldo >= 20 && saldo <= 100_000)) throw new ShopError(400, 'El saldo del paquete: de 20 a 100,000')
-	const pay = payOf(saldo, await loadConfig(db))
-	if (!(price >= pay)) throw new ShopError(400, `El precio para el cliente no puede ser menor que lo que paga la tienda (${pay} QUSD)`)
+	const cfg = await loadConfig(db)
+	const floor = floorOf(saldo, cfg)
+	if (!(price >= floor)) throw new ShopError(400, `El precio para el cliente no puede ser menor que ${floor} USD: lo que paga la tienda (${payOf(saldo, cfg)} QUSD) más el margen mínimo (${cfg.minMarginPct}%)`)
 	const active = p.active === undefined ? 1 : p.active === true || p.active === '1' ? 1 : 0
 	if (p.id) await db.prepare('UPDATE shop_packages SET saldo = ?, price_usd = ?, active = ?, updated_at = ? WHERE id = ?').bind(saldo, price, active, now, p.id).run()
 	else await db.prepare('INSERT INTO shop_packages (saldo, price_usd, pay_qusd, active, updated_at) VALUES (?, ?, 0, ?, ?)').bind(saldo, price, active, now).run()
@@ -244,6 +268,25 @@ async function followPay(db: D1, cfg: ShopConfig, now: number) {
 	return { ref, rate }
 }
 
+/**
+ * Ningún paquete por debajo de su piso (lo que paga la tienda más el margen mínimo): también los de precio a mano, que
+ * QvaPay no vende. Si el saldo se encarece y lo que paga la tienda sube, el precio sube con él, y se avisa una vez por
+ * paquete y precio. Devuelve cuántos subió
+ */
+export async function enforceFloors(d: ShopDeps, cfg: ShopConfig, now: number) {
+	const db = d.env.DB
+	let raised = 0
+	for (const p of await listPackages(db, true)) {
+		const floor = floorOf(p.saldo, cfg)
+		if (p.price_usd >= floor) continue
+		const r = await db.prepare('UPDATE shop_packages SET price_usd = ?, updated_at = ? WHERE id = ? AND price_usd < ?').bind(floor, now, p.id, floor).run()
+		if (!r.meta?.changes) continue
+		raised++
+		await alertOnce(d, { id: 'precios' }, `floor-${p.id}-${floor}`, `el paquete de ${fmtSaldo(p.saldo)} de saldo estaba a ${p.price_usd} USD, por debajo de lo que cuesta (${payOf(p.saldo, cfg)} QUSD más el ${cfg.minMarginPct}%): <b>subió a ${floor} USD</b>.`, now)
+	}
+	return raised
+}
+
 const FOLLOW_EVERY = 3_600_000
 const FOLLOW_RETRY = 600_000
 let followTried = 0
@@ -259,23 +302,39 @@ export async function followPrices(d: ShopDeps, now: number, force = false) {
 	if (!force && cfg.follow && now - last < FOLLOW_EVERY) return null
 	followTried = now
 	const pay = cfg.payFollow ? await followPay(db, cfg, now) : null
+	// Lo que paga la tienda pudo subir: ningún paquete queda por debajo de su piso, aunque no se lean los precios de QvaPay
+	await enforceFloors(d, cfg, now)
 	if (!cfg.follow) return { changed: 0, ref: null, pay }
 	const ref = await qvapayPrices(d.fetcher)
 	if (!ref) {
 		if (now - last > 6 * FOLLOW_EVERY) await alertOnce(d, { id: 'precios' }, `prices-fail-${Math.floor(now / 86_400_000)}`, 'no pude leer los precios de la tienda de QvaPay. Los precios se quedan como estaban.', now)
 		return pay ? { changed: 0, ref: null, pay } : null
 	}
+	// Los paquetes son los de la tienda de QvaPay, todos automáticos: su precio menos el descuento, nunca por debajo del
+	// piso. Lo que ella deja de vender se apaga (sin su precio no hay referencia) y lo que empieza a vender se añade
 	let changed = 0
+	const day = Math.floor(now / 86_400_000)
+	const priceOf = (saldo: number, theirs: number) => Math.max(Math.floor(theirs * (100 - cfg.discountPct) + 1e-6) / 100, floorOf(saldo, cfg))
+	const known = new Set<number>()
 	for (const p of await listPackages(db, true)) {
+		known.add(p.saldo)
 		const theirs = ref.get(p.saldo)
 		if (theirs === undefined) {
-			if (p.ref_usd != null) await db.prepare('UPDATE shop_packages SET ref_usd = NULL, ref_at = NULL WHERE id = ?').bind(p.id).run()
+			if (!p.active && p.ref_usd == null) continue
+			await db.prepare('UPDATE shop_packages SET active = 0, ref_usd = NULL, ref_at = NULL, updated_at = ? WHERE id = ?').bind(now, p.id).run()
+			changed++
+			if (p.active) await alertOnce(d, { id: 'precios' }, `off-${p.id}-${day}`, `la tienda de QvaPay no vende el paquete de ${fmtSaldo(p.saldo)} de saldo: <b>se apagó</b> (sin su precio no hay referencia).`, now)
 			continue
 		}
-		const floor = Math.ceil(payOf(p.saldo, cfg) * (100 + cfg.minMarginPct) - 1e-6) / 100
-		const price = Math.max(Math.floor(theirs * (100 - cfg.discountPct) + 1e-6) / 100, floor)
-		if (price !== p.price_usd) changed++
-		await db.prepare('UPDATE shop_packages SET ref_usd = ?, ref_at = ?, price_usd = ?, updated_at = CASE WHEN price_usd = ? THEN updated_at ELSE ? END WHERE id = ?').bind(theirs, now, price, price, now, p.id).run()
+		const price = priceOf(p.saldo, theirs)
+		if (price !== p.price_usd || !p.active) changed++
+		await db.prepare('UPDATE shop_packages SET active = 1, ref_usd = ?, ref_at = ?, price_usd = ?, updated_at = CASE WHEN price_usd = ? AND active = 1 THEN updated_at ELSE ? END WHERE id = ?').bind(theirs, now, price, price, now, p.id).run()
+	}
+	for (const [saldo, theirs] of ref) {
+		if (known.has(saldo) || !(saldo >= 20 && saldo <= 100_000)) continue
+		await db.prepare('INSERT INTO shop_packages (saldo, price_usd, pay_qusd, active, ref_usd, ref_at, updated_at) VALUES (?, ?, 0, 1, ?, ?, ?)').bind(saldo, priceOf(saldo, theirs), theirs, now, now).run()
+		changed++
+		await alertOnce(d, { id: 'precios' }, `new-${saldo}`, `la tienda de QvaPay vende un paquete nuevo de ${fmtSaldo(saldo)} de saldo: <b>se añadió</b> a ${priceOf(saldo, theirs)} USD.`, now)
 	}
 	return { changed, ref, pay }
 }
@@ -302,7 +361,8 @@ export async function availability(d: ShopDeps, now = Date.now(), fresh = false)
 	const owed = (await db.prepare("SELECT COALESCE(SUM(pay_qusd), 0) AS t FROM shop_orders WHERE status IN ('pending','paid')").first<{ t: number }>())?.t ?? 0
 	return (await listPackages(db)).map((p) => {
 		const pay = payOf(p.saldo, cfg)
-		return { ...p, pay_qusd: pay, available: bal === null ? 0 : bal - owed >= pay ? 1 : 0 }
+		// A pérdida, nunca: si el precio no cubre lo que paga la tienda, no se vende (hasta que enforceFloors lo suba)
+		return { ...p, pay_qusd: pay, available: bal === null || p.price_usd < pay ? 0 : bal - owed >= pay ? 1 : 0 }
 	})
 }
 
@@ -338,19 +398,48 @@ async function appPost<T>(d: ShopDeps, path: string, body: unknown): Promise<T> 
 	return data
 }
 
-// Un pedido nuevo: solo si la tienda puede pagarlo. Devuelve la factura de QvaPay para pagarlo
-export async function createOrder(d: ShopDeps, packageId: unknown, phoneRaw: unknown, origin: string, now: number) {
+// Las redes de USDT abiertas en la tienda
+export const usdtNets = (cfg: ShopConfig): UsdtNet[] => USDT_NETS.filter((n) => (n === 'tron' ? cfg.usdtTron : cfg.usdtBsc))
+
+// A dónde devolver el dinero si no se puede enviar (opcional): un usuario de QvaPay o una dirección, sin nada raro
+export function cleanRefundTo(v: unknown): string | null {
+	const t = String(v ?? '').trim().replace(/\s+/g, '')
+	if (!t) return null
+	if (/^@?[A-Za-z0-9_.-]{2,40}$/.test(t) || /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(t) || /^0x[0-9a-fA-F]{40}$/.test(t)) return t
+	throw new ShopError(400, 'Para devolverte: tu usuario de QvaPay o una dirección de USDT')
+}
+
+// Un pedido nuevo: solo si la tienda puede pagarlo. Con QvaPay devuelve la factura; con USDT, la dirección de un solo
+// uso (en la red que eligió) y lo que tiene que llegar
+export async function createOrder(d: ShopDeps, packageId: unknown, phoneRaw: unknown, origin: string, now: number, pay: { method?: unknown; network?: unknown; refundTo?: unknown } = {}) {
 	const db = d.env.DB
 	const cfg = await loadConfig(db)
 	if (!cfg.on) throw new ShopError(503, 'La tienda está cerrada ahora mismo')
 	// Solo móviles de Cubacel: +53 y 8 cifras que empiezan por 5 (como pide la tienda de QvaPay)
 	const phone = shopPhone(phoneRaw)
 	if (!phone) throw new ShopError(400, 'Pon un móvil cubano de 8 cifras que empiece por 5 (por ejemplo 5123 4567)')
+	const usdt = pay.method === 'usdt'
+	const net = usdt ? (usdtNets(cfg).find((n) => n === pay.network) ?? null) : null
+	if (usdt && !net) throw new ShopError(400, 'Ese pago con USDT no está disponible ahora')
+	const refundTo = usdt ? cleanRefundTo(pay.refundTo) : null
 	const p = (await availability(d, now, true)).find((x) => x.id === Number(packageId))
 	if (!p) throw new ShopError(400, 'Ese paquete no existe')
 	if (!p.available) throw new ShopError(409, 'Ese paquete se agotó justo ahora. Prueba con otro o en un rato')
+	if (usdt && p.price_usd < cfg.usdtMin) throw new ShopError(400, `Con USDT, desde ${cfg.usdtMin} USD. Este paquete, con QvaPay`)
 	const id = `sh-${rid(10)}`
 	const key = rid(16)
+	if (net) {
+		const address = await assignAddress(d.env, net, id, d.fetcher).catch((err) => {
+			throw new ShopError(502, `No se pudo preparar el pago con USDT: ${(err as Error).message}`)
+		})
+		const amount = usdtPrice(p.price_usd, cfg.usdtFee)
+		await db
+			.prepare("INSERT INTO shop_orders (id, view_key, package_id, saldo, price_usd, pay_qusd, phone, status, pay_method, pay_network, pay_address, pay_usdt, refund_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'usdt', ?, ?, ?, ?, ?, ?)")
+			.bind(id, key, p.id, p.saldo, p.price_usd, p.pay_qusd, phone, net, address, amount, refundTo, now, now)
+			.run()
+		await event(db, id, 'created', `Pedido de ${fmtSaldo(p.saldo)} de saldo al ${phone}: ${amount} USDT por ${net === 'tron' ? 'TRON' : 'BSC'} a ${address}`, now)
+		return { id, key, usdt: { network: net, address, amount } }
+	}
 	const inv = await appPost<{ transaction_uuid?: string; url?: string }>(d, '/v2/create_invoice', {
 		amount: p.price_usd,
 		description: `Recarga de ${fmtSaldo(p.saldo)} de saldo ETECSA al ${phone}`,
@@ -378,6 +467,52 @@ export async function checkPaid(d: ShopDeps, o: Order, now: number) {
 		await alert(d, o, `pedido pagado: ${fmtSaldo(o.saldo)} de saldo al ${o.phone} (${o.price_usd} USD).`)
 	}
 	return true
+}
+
+// Tolerancia al cobrar en USDT: lo que se come el redondeo o una comisión del exchange que el cliente no sumó
+const USDT_SLACK = 0.99
+
+/**
+ * ¿Llegó el pago en USDT? Solo cuenta lo que TronDealer da por confirmado al consultarlo (el aviso solo dice qué mirar).
+ * Cada pago se guarda una vez (shop_payments): un aviso repetido no suma dos veces. Con todo el monto, el pedido pasa a
+ * pagado, también si ya había vencido (pagó tarde) y el paquete se puede cumplir. Devuelve true si quedó pagado
+ */
+export async function checkUsdtPaid(d: ShopDeps, o: Order, now: number) {
+	if (o.pay_method !== 'usdt' || !o.pay_network || !o.pay_address || o.pay_usdt === null) return false
+	if (!['pending', 'expired'].includes(o.status)) return false
+	const db = d.env.DB
+	const deps = await deposits(d.env, o.pay_network, o.pay_address, d.fetcher)
+	for (const p of deps.filter((x) => x.confirmed)) {
+		await db.prepare('INSERT OR IGNORE INTO shop_payments (tx, address, order_id, network, asset, amount, at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(p.key, o.pay_address, o.id, o.pay_network, p.asset, p.amount, now).run()
+	}
+	const got = Math.round(((await db.prepare('SELECT COALESCE(SUM(amount), 0) AS t FROM shop_payments WHERE order_id = ?').bind(o.id).first<{ t: number }>())?.t ?? 0) * 1e6) / 1e6
+	const seen = deps.some((x) => !x.confirmed)
+	await db.prepare('UPDATE shop_orders SET got_usdt = ?, seen_at = CASE WHEN ? THEN COALESCE(seen_at, ?) ELSE seen_at END, updated_at = ? WHERE id = ?').bind(got, seen ? 1 : 0, now, now, o.id).run()
+	if (got > o.got_usdt + 1e-9) await event(db, o.id, 'usdt', `Llegaron ${got} USDT de ${o.pay_usdt} (${o.pay_network === 'tron' ? 'TRON' : 'BSC'})`, now)
+	if (!(got >= o.pay_usdt * USDT_SLACK - 1e-6)) return false
+	const r = await db.prepare("UPDATE shop_orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND status IN ('pending','expired')").bind(now, now, o.id).run()
+	if (r.meta?.changes) {
+		await event(db, o.id, 'paid', `Pagado con ${got} USDT${o.status === 'expired' ? ' (llegó tarde)' : ''}`, now)
+		await alert(d, o, `pedido pagado con USDT: ${fmtSaldo(o.saldo)} de saldo al ${o.phone} (${got} USDT).`)
+		if (got > o.pay_usdt + 0.5) await alertOnce(d, o, 'overpaid', `el pedido de ${fmtSaldo(o.saldo)} de saldo se pagó con <b>${Math.round((got - o.pay_usdt) * 100) / 100} USDT de más</b>: hay que devolverlo${o.refund_to ? ` a ${o.refund_to}` : ''}.`, now)
+	}
+	return true
+}
+
+// El aviso de TronDealer: «llegó un pago» (se marca visto) o «confirmado» (se comprueba en su API). Solo con la etiqueta
+// y la dirección de un pedido en USDT; lo demás se ignora
+export async function usdtNotice(d: ShopDeps, event_: string, data: { wallet_label?: unknown; to_address?: unknown }, now: number) {
+	const id = String(data.wallet_label ?? '')
+	if (!/^sh-[a-z0-9]{10}$/.test(id)) return
+	const o = await orderOf(d.env.DB, id)
+	if (!o || o.pay_method !== 'usdt' || !o.pay_address) return
+	const to = String(data.to_address ?? '')
+	if (to && (o.pay_network === 'tron' ? to !== o.pay_address : to.toLowerCase() !== o.pay_address.toLowerCase())) return
+	if (event_ === 'transaction.incoming') {
+		await d.env.DB.prepare("UPDATE shop_orders SET seen_at = COALESCE(seen_at, ?), updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, now, id).run()
+		return
+	}
+	if (event_ === 'transaction.confirmed' && (await checkUsdtPaid(d, o, now))) await publish(d, (await orderOf(d.env.DB, id))!, now)
 }
 
 // El número tal como se transfiere el saldo en Cuba: los 8 dígitos
@@ -476,6 +611,18 @@ export async function tick(d: ShopDeps, now: number) {
 	const { results } = await db.prepare("SELECT * FROM shop_orders WHERE status IN ('pending','paid','published','taken','supplier_paid') ORDER BY created_at LIMIT 50").all<Order>()
 	for (const o of results ?? []) {
 		try {
+			if (o.status === 'pending' && o.pay_method === 'usdt') {
+				if (await checkUsdtPaid(d, o, now).catch(() => false)) await publish(d, (await orderOf(db, o.id))!, now)
+				else if (now - o.created_at > 35 * 60_000) {
+					// Venció: si llegó algo (pagó de menos), hay que devolverlo; si no llegó nada, vence (si paga tarde, el aviso lo revive)
+					const fresh = (await orderOf(db, o.id))!
+					const partial = fresh.got_usdt > 0
+					await db.prepare(`UPDATE shop_orders SET status = '${partial ? 'refund' : 'expired'}', updated_at = ? WHERE id = ? AND status = 'pending'`).bind(now, o.id).run()
+					await event(db, o.id, partial ? 'refund' : 'expired', partial ? `Llegaron ${fresh.got_usdt} de ${o.pay_usdt} USDT: hay que devolverlo` : 'No llegó el pago en USDT a tiempo', now)
+					if (partial) await alert(d, o, `pago incompleto: llegaron ${fresh.got_usdt} de ${o.pay_usdt} USDT. <b>Hay que devolverlo</b>${o.refund_to ? ` a ${o.refund_to}` : ''}.`)
+				}
+				continue
+			}
 			if (o.status === 'pending') {
 				if (now - o.created_at > 35 * 60_000) {
 					await db.prepare("UPDATE shop_orders SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, o.id).run()
