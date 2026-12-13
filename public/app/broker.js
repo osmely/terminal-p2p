@@ -174,6 +174,16 @@ function cubaPlaceFields(box, attr) {
 }
 
 // ── Modal ─────────────────────────────────────────────────────────────
+// Cerrar al pulsar fuera, solo si el clic empezó fuera: al seleccionar texto de un campo y soltar fuera no se cierra
+function onOutside(el, fn) {
+	let down = null
+	el.addEventListener('pointerdown', (e) => (down = e.target))
+	el.addEventListener('click', (e) => {
+		const start = down
+		down = null
+		if (e.target === el && start === el) fn()
+	})
+}
 let onModalClose = null
 // Mientras se ejecuta una orden inteligente la ventana no se cierra ni se sustituye: lo que pase debe verse
 let modalLocked = false
@@ -214,7 +224,7 @@ function askConfirm(title, html, okText, cls = 'primary', alt = null) {
 		layer.querySelector('[data-c="ok"]').onclick = () => done(true)
 		if (alt) layer.querySelector('[data-c="alt"]').onclick = () => done('alt')
 		layer.querySelector('[data-c="no"]').onclick = () => done(false)
-		layer.addEventListener('click', (e) => e.target === layer && done(false))
+		onOutside(layer, () => done(false))
 		document.body.appendChild(layer)
 		layer.querySelector('[data-c="ok"]').focus()
 	})
@@ -1346,7 +1356,7 @@ async function openProof(id) {
 		<div class="row-btns"><button class="btn" data-c="close">${tl('common.close')}</button></div></div>`
 	const close = () => layer.remove()
 	layer.querySelector('[data-c="close"]').onclick = close
-	layer.addEventListener('click', (e) => e.target === layer && close())
+	onOutside(layer, close)
 	document.body.appendChild(layer)
 	layer.querySelector('[data-c="close"]').focus()
 	try {
@@ -3245,9 +3255,7 @@ function tickClocks() {
 // ── Eventos ───────────────────────────────────────────────────────────
 function bindBroker() {
 	$('modalX').onclick = closeModal
-	$('modal').addEventListener('click', (e) => {
-		if (e.target.id === 'modal') closeModal()
-	})
+	onOutside($('modal'), closeModal)
 	document.addEventListener('keydown', (e) => {
 		if (e.key !== 'Escape' || $('modal').hidden) return
 		// Escape cierra primero la confirmación abierta, y solo después la ventana
