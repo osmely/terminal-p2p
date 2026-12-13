@@ -39,6 +39,9 @@ export const BACKUP_TABLES = [
 	'shop_supply',
 	'shop_orders',
 	'shop_events',
+	// Soporte: las conversaciones con los usuarios
+	'support_tickets',
+	'support_messages',
 ] as const
 
 // Copias de antes (v1), con otros nombres

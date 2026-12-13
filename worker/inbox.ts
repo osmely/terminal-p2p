@@ -50,11 +50,13 @@ export async function segmentAccounts(db: D1, seg: Segment, now: number): Promis
 	return [...new Set(rows.results.map((r) => r.account.toLowerCase()).filter(Boolean))]
 }
 
-// Lo que se puede poner en el botón del mensaje: abrir Pro o una dirección https
+// Lo que se puede poner en el botón del mensaje: abrir Pro, un ticket de soporte o una dirección https
 export function ctaOf(raw: string): string | null {
 	const v = raw.trim()
 	if (!v) return null
 	if (v === 'pro') return 'pro'
+	// Abre un ticket de soporte en el terminal
+	if (/^soporte:\d{1,9}$/.test(v)) return v
 	try {
 		const u = new URL(v)
 		return u.protocol === 'https:' ? u.href : null

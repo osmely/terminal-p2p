@@ -1569,3 +1569,38 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 .ntfy-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 .ntfy-steps code { word-break: break-all; font-size: 12.5px; }
 
+
+/* ── Soporte ── */
+.sup-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-right: 44px; }
+.sup-head > .btn { flex: none; white-space: nowrap; }
+.sup-head h3 { margin: 0 0 2px; }
+.sup-head p { margin: 0; }
+.sup-crumb { background: none; border: 0; padding: 0 0 6px; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sup-crumb:hover { color: var(--text); }
+.sup-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 28px 16px 24px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
+.sup-empty .sup-ico { color: var(--muted); margin-bottom: 8px; }
+.sup-empty .btn { margin-top: 12px; }
+.sup-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.sup-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; background: var(--surface-2); border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sup-row:last-child { border-bottom: 0; }
+.sup-row:hover { background: var(--surface-3); }
+.sup-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sup-row-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sup-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
+.sup-thread { display: flex; flex-direction: column; gap: 10px; max-height: min(50vh, 420px); overflow-y: auto; padding: 2px; }
+.sup-msg { max-width: 85%; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); align-self: flex-end; }
+.sup-msg.team { align-self: flex-start; background: var(--accent-bg); border-color: transparent; }
+.sup-msg p { margin: 3px 0 0; white-space: pre-wrap; word-break: break-word; font-size: 13.5px; }
+.sup-form .field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.sup-form textarea { resize: vertical; min-height: 64px; font: inherit; }
+.sup-attach { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sup-clip { display: inline-flex; align-items: center; gap: 6px; }
+.sup-picks { display: flex; gap: 8px; flex-wrap: wrap; }
+.sup-pick { position: relative; width: 56px; height: 56px; }
+.sup-pick img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.sup-pick button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); font-size: 11px; line-height: 20px; padding: 0; cursor: pointer; }
+.sup-imgs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.sup-imgs a { display: block; width: 110px; height: 110px; border-radius: 8px; overflow: hidden; background: var(--surface-3); }
+.sup-imgs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sup-imgs a.broken { opacity: .4; }
+@media (max-width: 560px) { .sup-msg { max-width: 92%; } .sup-imgs a { width: 90px; height: 90px; } }

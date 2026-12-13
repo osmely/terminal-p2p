@@ -32,6 +32,7 @@ import type { NtfyNamespace } from './ntfyhub.ts'
 import { mailOn, mailState, mailUser, removeMail, sendMailCode, verifyMailCode, type MailBinding, type MailEnv } from './mail.ts'
 import { ACCESS_NAME, accessError, accessOf, activeBlocks, blockOf, isActive, liftBlock, setBlock, type AccessLevel, type Block } from './blocks.ts'
 import { BODY_MAX, ctaOf, hideMessages, isSegment, listInbox, markRead, retireMessage, SEGMENTS, segmentAccounts, sendInbox, sentMessages, TITLE_MAX, type InboxEnv } from './inbox.ts'
+import { closeTicket, createTicket, getTicket, imageResponse, IMG_BYTES, IMG_MAX, listTickets, ownsImage, replyTicket, setTicketStatus, supportPage, SupportError, teamReply, waitingTickets } from './support.ts'
 import { diagOf, hourKey, logUser, timeline, type DiagEntry, type LogKind, type TimelineFilter, type TimelineRow } from './userlog.ts'
 
 export interface ProEnv extends AlertEnv {
@@ -991,12 +992,12 @@ interface Trace {
 	skip?: boolean
 }
 
-export async function proApi(req: Request, url: URL, env: ProEnv, now = Date.now(), fetcher: typeof fetch = fetch): Promise<Response | null> {
+export async function proApi(req: Request, url: URL, env: ProEnv, now = Date.now(), fetcher: typeof fetch = fetch, defer?: (p: Promise<unknown>) => void): Promise<Response | null> {
 	const path = url.pathname
 	if (!path.startsWith('/pro/') && path !== '/api/pro/webhook') return null
 	if (!env.PRO_KEY) return json(503, { error: 'Pro aún no está disponible' })
 	const t: Trace = {}
-	const res = await proRoute(req, url, env as ProEnv & { PRO_KEY: string }, now, fetcher, t)
+	const res = await proRoute(req, url, env as ProEnv & { PRO_KEY: string }, now, fetcher, t, defer)
 	await traceRoute(req, env, `${req.method} ${path}`, res, t, now)
 	return res
 }
@@ -1024,14 +1025,14 @@ async function traceRoute(req: Request, env: ProEnv, route: string, res: Respons
 	await logUser(env.DB, { account, print: t.print, kind: t.kind ?? 'error', ok: !failed, detail, dk: failed ? null : t.dk }, now)
 }
 
-async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string }, now: number, fetcher: typeof fetch, t: Trace): Promise<Response> {
+async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string }, now: number, fetcher: typeof fetch, t: Trace, defer?: (p: Promise<unknown>) => void): Promise<Response> {
 	const path = url.pathname
 	const db = env.DB
 	const route = `${req.method} ${path}`
 	try {
 		// Con Pro apagado en el panel: nadie es Pro ni puede comprar, y no empiezan los días gratis. La consulta de
 		// estado sigue dejando la sesión del simulador, y los avisos de pago de QvaPay se siguen atendiendo
-		if (!(await proEnabled(db, now)) && !['POST /pro/status', 'POST /pro/leave', 'POST /pro/rotate', 'POST /pro/webhook', 'POST /api/pro/webhook', 'POST /pro/telegram/webhook', 'POST /pro/telegram/unlink', 'POST /pro/diag', 'POST /pro/inbox', 'POST /pro/inbox/read', 'POST /pro/inbox/hide', 'POST /pro/look', 'POST /pro/look/save'].includes(route)) return json(404, { error: 'Pro aún no está disponible' })
+		if (!(await proEnabled(db, now)) && !['POST /pro/status', 'POST /pro/leave', 'POST /pro/rotate', 'POST /pro/webhook', 'POST /api/pro/webhook', 'POST /pro/telegram/webhook', 'POST /pro/telegram/unlink', 'POST /pro/diag', 'POST /pro/inbox', 'POST /pro/inbox/read', 'POST /pro/inbox/hide', 'POST /pro/support', 'POST /pro/support/get', 'POST /pro/support/new', 'POST /pro/support/reply', 'POST /pro/support/close', 'POST /pro/support/img', 'POST /pro/look', 'POST /pro/look/save'].includes(route)) return json(404, { error: 'Pro aún no está disponible' })
 		// El buzón: los mensajes de tu cuenta (la que confirmó QvaPay) y marcar leídos. Va aunque Pro esté apagado
 		if (route === 'POST /pro/inbox' || route === 'POST /pro/inbox/read' || route === 'POST /pro/inbox/hide') {
 			const b = await readBody(req)
@@ -1041,6 +1042,30 @@ async function proRoute(req: Request, url: URL, env: ProEnv & { PRO_KEY: string 
 			if (route === 'POST /pro/inbox/read') await markRead(db, who.username, Array.isArray(b.ids) ? b.ids.map(Number) : [], now)
 			if (route === 'POST /pro/inbox/hide') await hideMessages(db, who.username, Array.isArray(b.ids) ? b.ids.map(Number) : [], now)
 			return json(200, await listInbox(db, who.username, now))
+		}
+		// Soporte: los tickets de tu cuenta (la que confirmó QvaPay). Va aunque Pro esté apagado
+		if (route.startsWith('POST /pro/support')) {
+			const b = await readBody(req)
+			const who = await readWho(req.headers.get('cookie'), printOf(b.print), env.PRO_KEY, now)
+			t.skip = true
+			if (!who) return json(403, { error: 'Conecta tu cuenta de QvaPay para escribir a soporte', code: 'TP_WHO' })
+			try {
+				if (route === 'POST /pro/support') return json(200, { tickets: await listTickets(db, who.username) })
+				if (route === 'POST /pro/support/get') return json(200, { ticket: await getTicket(db, who.username, Number(b.id), now) })
+				if (route === 'POST /pro/support/new') return json(200, { ticket: await createTicket(env as never, who.username, b.subject, b.body, now, fetcher, defer, b.images) })
+				if (route === 'POST /pro/support/reply') return json(200, { ticket: await replyTicket(env as never, who.username, Number(b.id), b.body, now, fetcher, defer, b.images) })
+				if (route === 'POST /pro/support/close') return json(200, { ticket: await closeTicket(db, who.username, Number(b.id), now) })
+				// Una imagen de uno de tus tickets (no se sirve a nadie más)
+				if (route === 'POST /pro/support/img') {
+					const id = String(b.id ?? '')
+					const img = (await ownsImage(db, who.username, id)) ? await imageResponse(env.PRO as never, id) : null
+					return img ?? json(404, { error: 'No existe' })
+				}
+			} catch (err) {
+				if (err instanceof SupportError) return json(err.status, { error: err.message })
+				throw err
+			}
+			return json(404, { error: 'No existe' })
 		}
 		// La apariencia del terminal (tema, colores, letras), guardada con tu cuenta: la misma en todos tus dispositivos.
 		// Va aunque Pro esté apagado; qué se aplica sin Pro lo decide el terminal
@@ -2257,6 +2282,9 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 	// Descargas: los pagos en CSV (para devolver o cuadrar cuentas fuera de aquí) y la copia de todo Pro
 	const exp = new URL(req.url).searchParams.get('export')
 	if (req.method === 'GET' && exp) return proExport(env, exp, now)
+	// Una imagen de soporte
+	const supImg = new URL(req.url).searchParams.get('support-img')
+	if (req.method === 'GET' && supImg) return (await imageResponse(env.PRO as never, supImg)) ?? new Response('No existe', { status: 404 })
 	let notice = ''
 	const url = new URL(req.url)
 	// La ficha de un usuario (?u=), también al volver de una acción hecha desde ella
@@ -2464,6 +2492,32 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 				await retireMessage(db, Number(f.get('id')), now)
 				notice = '<p class="ok">Mensaje retirado: ya no se ve en ningún buzón.</p>'
 			}
+			if (action === 'support-reply' || action === 'support-close' || action === 'support-reopen') {
+				const id = Number(f.get('id'))
+				try {
+					if (action === 'support-reply') {
+						// Las imágenes del formulario, como data URL (las mismas reglas que las del usuario)
+						const files = f.getAll('img').filter((x): x is File => typeof x === 'object' && x !== null && 'arrayBuffer' in x && (x as File).size > 0)
+						if (files.length > IMG_MAX) throw new SupportError(400, `Como mucho ${IMG_MAX} imágenes por mensaje`)
+						const imgs: string[] = []
+						for (const file of files) {
+							if (file.size > IMG_BYTES) throw new SupportError(413, `«${file.name}» pasa de 2 MB`)
+							const bytes = new Uint8Array(await file.arrayBuffer())
+							let bin = ''
+							for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+							imgs.push(`data:${file.type};base64,${btoa(bin)}`)
+						}
+						const r = await teamReply(env as never, id, String(f.get('body') ?? ''), now, fetcher, imgs)
+						notice = `<p class="ok">Respuesta enviada a @${escHtml(r.account)}${r.live ? ': le saltó en el terminal abierto' : ''}${r.pushed ? ` y llegó a ${count(r.pushed, 'móvil', 'móviles')}` : ''}.</p>`
+					} else {
+						await setTicketStatus(db, id, action === 'support-close' ? 'closed' : 'open', now)
+						notice = `<p class="ok">Ticket #${id} ${action === 'support-close' ? 'cerrado' : 'reabierto'}.</p>`
+					}
+				} catch (err) {
+					if (!(err instanceof SupportError)) throw err
+					notice = `<p class="note">${escHtml(err.message)}</p>`
+				}
+			}
 			if (action.startsWith('shop-')) notice = (await shopAction(env as never, action, f, now)) ?? notice
 			// Todo lo que sale bien queda en el registro: qué, sobre quién y lo que dijo el panel
 			if (action && notice.startsWith('<p class="ok">')) {
@@ -2497,6 +2551,7 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 	if (view === 'incidencias') return incidentsPage(env, flash, now, url)
 	if (view === 'buzon') return inboxPage(env, flash, now, url)
 	if (view === 'avisos') return alertsPage(env, flash, now)
+	if (view === 'soporte') return proPage(env, 'pro-soporte', 'Soporte', await supportPage(db, flash, now, url))
 	if (view === 'tienda') return proPage(env, 'tienda', 'Tienda', await shopPage(env as never, flash, now, url))
 	if (q) return searchPage(env, flash, now, q, url)
 	return homePage(env, flash, now)
@@ -2505,7 +2560,7 @@ async function panelResponse(req: Request, env: ProEnv, now: number, fetcher: ty
 // Las páginas de Pro llevan en el menú cuántas cosas esperan algo de ti
 async function proPage(env: ProEnv, active: AdminTab, title: string, body: string) {
 	const incidents = await env.DB.prepare('SELECT COUNT(*) AS n FROM pro_incidents WHERE resolved_at IS NULL').first<{ n: number }>()
-	return adminPage(active, title, body, 200, { pro: (await pendingWork(env.DB)).count, 'pro-incidencias': incidents?.n ?? 0 })
+	return adminPage(active, title, body, 200, { pro: (await pendingWork(env.DB)).count, 'pro-incidencias': incidents?.n ?? 0, 'pro-soporte': await waitingTickets(env.DB) })
 }
 
 // «1 cuenta», «3 cuentas»

@@ -253,7 +253,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 			if (req.method === 'POST' && guarded && !(await underLimit(env.PRO_LIMIT, req))) return secure(jsonError(429, 'Demasiados intentos: espera un minuto'))
 			// La consulta de estado da los días gratis y la sesión del simulador: con tope por IP (amplio)
 			if ((url.pathname === '/pro/status' || url.pathname === '/pro/module.js') && !(await underLimit(env.STATUS_LIMIT, req))) return secure(jsonError(429, 'Demasiadas consultas seguidas: espera un minuto'))
-		const r = await proApi(req, url, env as unknown as ProEnv)
+		const r = await proApi(req, url, env as unknown as ProEnv, Date.now(), fetch, (p) => ctx.waitUntil(p))
 		if (r) return secure(r)
 	}
 	// Avisos push de tus operaciones (push.ts), con tope por IP como la consulta de estado de Pro
