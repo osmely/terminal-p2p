@@ -341,15 +341,15 @@ export const canTrade = (pro: boolean, symbol: Symbol, side: string) => pro || F
 
 // Lo que hace cada jugador (órdenes, cierres, cancelaciones, reinicios) va al traceo de su cuenta (userlog.ts), con lo
 // que respondió el simulador
-export async function simApi(req: Request, url: URL, env: SimEnv): Promise<Response> {
+export async function simApi(req: Request, url: URL, env: SimEnv, now = Date.now()): Promise<Response> {
 	const write = req.method !== 'GET' && url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth/')
 	const sent = write ? await req.clone().text().catch(() => '') : ''
 	const who: { print?: string; account?: string | null } = {}
-	const res = await simRoute(req, url, env, who)
+	const res = await simRoute(req, url, env, who, now)
 	if (write && who.print) {
-		who.account ??= (await licenseOfPrint(env.DB, who.print, Date.now()))?.username ?? null
+		who.account ??= (await licenseOfPrint(env.DB, who.print, now))?.username ?? null
 		const error = res.ok ? '' : String(((await res.clone().json().catch(() => ({}))) as { error?: unknown }).error ?? `error ${res.status}`)
-		await logUser(env.DB, { account: who.account, print: who.print, kind: 'sim', ok: res.ok, detail: `${simAction(req.method, url, sent)}${error ? ` · ${res.status}: ${error}` : ''}` }, Date.now())
+		await logUser(env.DB, { account: who.account, print: who.print, kind: 'sim', ok: res.ok, detail: `${simAction(req.method, url, sent)}${error ? ` · ${res.status}: ${error}` : ''}` }, now)
 	}
 	return res
 }
@@ -371,7 +371,7 @@ function simAction(method: string, url: URL, sent: string) {
 	return `${method} ${path}`
 }
 
-async function simRoute(req: Request, url: URL, env: SimEnv, trace: { print?: string; account?: string | null }): Promise<Response> {
+async function simRoute(req: Request, url: URL, env: SimEnv, trace: { print?: string; account?: string | null }, now: number): Promise<Response> {
 	const route = `${req.method} ${url.pathname}`
 	if (!env.PRO_KEY) return json(503, { error: 'El simulador aún no está configurado' })
 	// Las escrituras solo desde nuestra propia página
@@ -379,7 +379,7 @@ async function simRoute(req: Request, url: URL, env: SimEnv, trace: { print?: st
 	try {
 		// Con Pro apagado en el panel, solo los mercados de todos (BTC y ETH) y sin nada de Pro
 		if (route === 'GET /api/config') {
-			const pro = await proEnabled(env.DB)
+			const pro = await proEnabled(env.DB, now)
 			return json(200, { dev: isDev(env, url), pro, markets: SYMBOLS.filter((s) => pro || FREE_MARKETS.has(s)).map((s) => ({ symbol: s, ...MARKETS[s], free: FREE_MARKETS.has(s) })) })
 		}
 		if (route === 'GET /api/tickers') {
@@ -400,7 +400,6 @@ async function simRoute(req: Request, url: URL, env: SimEnv, trace: { print?: st
 		if (route === 'GET /api/auth/dev' && isDev(env, url))
 			return new Response(null, { status: 302, headers: { Location: '/', 'Set-Cookie': sessionCookie(url, await sessionToken(DEV_PRINT, env.PRO_KEY)) } })
 
-		const now = Date.now()
 		const print = await readSession(req.headers.get('cookie'), env.PRO_KEY, now)
 		const who = print ? await readWho(req.headers.get('cookie'), print, env.PRO_KEY, now) : null
 		if (print) Object.assign(trace, { print, account: who?.username ?? null })

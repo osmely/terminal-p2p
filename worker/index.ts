@@ -249,7 +249,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		if (r) return secure(r)
 	}
 	if (folderFor(url.hostname) === 'app' && (url.pathname.startsWith('/pro/') || url.pathname === '/api/pro/webhook')) {
-		const guarded = url.pathname === '/pro/checkout' || url.pathname === '/pro/refund' || url.pathname === '/pro/telegram/link' || url.pathname === '/pro/trial' || url.pathname === '/pro/alerts/add' || (url.pathname === '/pro/radar/server' && (await req.clone().json().catch(() => null))?.action === 'connect')
+		const guarded = url.pathname === '/pro/checkout' || url.pathname === '/pro/refund' || url.pathname === '/pro/telegram/link' || url.pathname === '/pro/trial' || url.pathname === '/pro/alerts/add' || (url.pathname === '/pro/radar/server' && ((await req.clone().json().catch(() => null)) as { action?: unknown } | null)?.action === 'connect')
 			if (req.method === 'POST' && guarded && !(await underLimit(env.PRO_LIMIT, req))) return secure(jsonError(429, 'Demasiados intentos: espera un minuto'))
 			// La consulta de estado da los días gratis y la sesión del simulador: con tope por IP (amplio)
 			if ((url.pathname === '/pro/status' || url.pathname === '/pro/module.js') && !(await underLimit(env.STATUS_LIMIT, req))) return secure(jsonError(429, 'Demasiadas consultas seguidas: espera un minuto'))
@@ -621,7 +621,7 @@ async function liveMove(req: Request, url: URL, env: Env) {
 	if (!same(sig, hex(await hmac(env.PROBE_KEY, `live:${op}:${name}:${prefix}:${exp}`)))) return bad()
 	const target = liveStubOf(live, name)
 	const edge = (req.cf as { colo?: string } | undefined)?.colo ?? null
-	if (op === 'info') return Response.json({ edge, ...(await (await target.fetch('https://live/move/info')).json()), activeName: liveName(live) })
+	if (op === 'info') return Response.json({ edge, ...((await (await target.fetch('https://live/move/info')).json()) as Record<string, unknown>), activeName: liveName(live) })
 	if (name === liveName(live)) return jsonError(400, 'Ese es el libro activo')
 	return Response.json({ from: liveName(live), to: name, ...(await copyLive(liveStub(live), target, prefix || undefined)) })
 }

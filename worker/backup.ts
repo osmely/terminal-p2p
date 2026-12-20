@@ -115,7 +115,7 @@ async function keyOf(passphrase: string, salt: Uint8Array<ArrayBuffer>, iter: nu
 	return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
 }
 
-const pipe = async (data: Uint8Array<ArrayBuffer>, t: CompressionStream | DecompressionStream) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(t)).arrayBuffer())
+const pipe = async (data: Uint8Array, t: CompressionStream | DecompressionStream) => new Uint8Array(await new Response(new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(t)).arrayBuffer())
 
 // El archivo cifrado: un JSON con lo necesario para descifrarlo (menos la clave) y los datos comprimidos y cifrados
 export async function seal(text: string, passphrase: string) {

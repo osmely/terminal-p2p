@@ -167,16 +167,16 @@ test('bloqueada: el simulador no la deja jugar aunque conserve la sesión de ant
 	const tpid = st.cookie!.match(/^tpid=([^;]*)/)![1]
 	const sim = async (path: string) => {
 		const req = new Request(`https://sim.terminalp2p.com${path}`, { headers: { Cookie: `tpid=${tpid}; tpw=${await whoToken(P1, 'u-ana', 'ana', KEY, T0)}` } })
-		const res = await simApi(req, new URL(req.url), s.env as unknown as SimEnv)
+		const res = await simApi(req, new URL(req.url), s.env as unknown as SimEnv, T0)
 		return { status: res.status, body: await res.json() }
 	}
 	assert.equal(typeof (await sim('/api/me')).body.player.id, 'number')
-	await setBlock(s.d1 as never, 'ana', 'blocked', 'estafa', null, Date.now())
+	await setBlock(s.d1 as never, 'ana', 'blocked', 'estafa', null, T0)
 	assert.deepEqual((await sim('/api/me')).body, { player: null, pro: null, blocked: BLOCKED_MSG })
 	const state = await sim('/api/state')
 	assert.equal(state.status, 403)
 	assert.match(state.body.error, /bloqueado/)
-	await liftBlock(s.d1 as never, 'ana', Date.now())
+	await liftBlock(s.d1 as never, 'ana', T0)
 	assert.equal((await sim('/api/state')).status, 200)
 })
 
@@ -223,9 +223,9 @@ test('traceo: lo que el relé le corta queda en su cuenta (una vez por hora y po
 	const st = await s.pro('POST', '/pro/status', { print: P1 }, 'ana')
 	const tpid = st.cookie!.match(/^tpid=([^;]*)/)![1]
 	const req = new Request('https://sim.terminalp2p.com/api/reset', { method: 'POST', headers: { Origin: 'https://sim.terminalp2p.com', Cookie: `tpid=${tpid}; tpw=${await whoToken(P1, 'u-ana', 'ana', KEY, T0)}` } })
-	assert.equal((await simApi(req, new URL(req.url), s.env as unknown as SimEnv)).status, 200)
+	assert.equal((await simApi(req, new URL(req.url), s.env as unknown as SimEnv, T0)).status, 200)
 	const bad = new Request('https://sim.terminalp2p.com/api/orders', { method: 'POST', headers: { Origin: 'https://sim.terminalp2p.com', 'Content-Type': 'application/json', Cookie: `tpid=${tpid}` }, body: JSON.stringify({ symbol: 'SOLUSDT', side: 'BUY', type: 'MARKET', quoteAmount: 10 }) })
-	assert.equal((await simApi(bad, new URL(bad.url), s.env as unknown as SimEnv)).status, 403)
+	assert.equal((await simApi(bad, new URL(bad.url), s.env as unknown as SimEnv, T0)).status, 403)
 	const sim = log().filter((r) => r.kind === 'sim')
 	assert.deepEqual(sim.map((r) => [r.account, r.ok]), [['ana', 1], [null, 0]])
 	assert.equal(sim[0].detail, 'Reinicia su cuenta')
