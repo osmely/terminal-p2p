@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { P2POffer } from '../src/qvapay/types.ts'
-import { Book, feedRow, feedSign, lagStats, feedSigned, feedWebhook, liveSocket, sseEvents, type FeedEvent, type LiveEnv } from '../worker/livebook.ts'
+import { Book, feedInsert, feedRow, feedSign, lagStats, feedSigned, feedWebhook, liveSocket, sseEvents, type FeedEvent, type LiveEnv } from '../worker/livebook.ts'
 import { liveRows } from '../worker/pro.ts'
 
 const T = Date.parse('2026-10-27T15:00:00Z')
@@ -409,6 +409,36 @@ test('historial del feed: cada campo de la fila tiene su columna en feed_log', (
 	}
 	const cols = new Set((db.prepare('PRAGMA table_info(feed_log)').all() as { name: string }[]).map((c) => c.name))
 	assert.deepEqual(Object.keys(feedRow(ev('p2p.created', {}), T, null)!).filter((k) => !cols.has(k)), [])
+	// El mismo aviso por el webhook (sin banco) y por el stream (con él), en cualquier orden: una fila y con banco
+	const put = (e: FeedEvent) => {
+		const r = feedRow(e, T, null)!
+		db.prepare(feedInsert(Object.keys(r))).run(...Object.values(r))
+	}
+	put(ev('p2p.created', {}))
+	put(ev('p2p.created', { bank: 'BPA' }))
+	put(ev('p2p.created', { bank: null }))
+	put(ev('p2p.created', { uuid: 'c', coin: 'USDCASH', place_detail: { province: 'Artemisa', municipality: 'Bauta' } }))
+	put(ev('p2p.created', { uuid: 'c', coin: 'USDCASH' }))
+	assert.deepEqual(db.prepare('SELECT offer, prov, muni, bank FROM feed_log ORDER BY offer').all().map((x) => ({ ...x })), [
+		{ offer: 'c', prov: 'Artemisa', muni: 'Bauta', bank: null },
+		{ offer: 'o1', prov: null, muni: null, bank: 'BPA' },
+	])
+})
+
+test('feed: si la copia sin banco llega antes, la otra lo pone y avisa al radar (una vez); al revés no lo borra', () => {
+	for (const empty of [undefined, null]) {
+		const b = new Book()
+		const bare = ev('p2p.created', { bank: empty, place_detail: empty })
+		assert.equal(b.apply(bare, T)?.act?.kind, 'new')
+		const r = b.apply(ev('p2p.created', { bank: 'BPA' }), T)!
+		assert.deepEqual([r.placed, r.act, b.levels('BANK_CUP', 'ask')[0].bank], [true, null, 'BPA'])
+		assert.equal(b.apply(bare, T)?.placed, undefined)
+		assert.equal(b.levels('BANK_CUP', 'ask')[0].bank, 'BPA')
+	}
+	// Ya con banco desde el principio: nada que volver a mirar
+	const b = new Book()
+	assert.equal(b.apply(ev('p2p.created', { bank: 'BPA' }), T)?.placed, undefined)
+	assert.equal(b.apply(ev('p2p.created', { bank: 'BPA' }), T)?.placed, undefined)
 })
 
 test('soltadas: cada vez que una oferta vuelve tras tomarla se cuenta una vez (aunque el aviso llegue dos veces) y sale en el libro', () => {

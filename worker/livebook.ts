@@ -132,6 +132,12 @@ export function feedRow(e: FeedEvent, rx: number, username: string | null) {
 	}
 }
 
+// Guarda una fila del historial; si ya estaba (la otra copia del aviso), solo le pone el banco o el lugar que le falten
+export const feedInsert = (cols: string[]) =>
+	`INSERT INTO feed_log (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
+	 ON CONFLICT (offer, event, t) DO UPDATE SET prov = COALESCE(prov, excluded.prov), muni = COALESCE(muni, excluded.muni), bank = COALESCE(bank, excluded.bank)
+	 WHERE (feed_log.prov IS NULL AND excluded.prov IS NOT NULL) OR (feed_log.bank IS NULL AND excluded.bank IS NOT NULL)`
+
 export interface Pause {
 	reason: 'owner' | 'taker_left' | string
 	until: string | null
@@ -213,6 +219,9 @@ export interface Applied {
 	unknownOwner: boolean
 	act: Act | null
 	trade: Trade | null
+	// La oferta ya estaba en el libro y este aviso trajo su banco o su lugar, que no se sabían (la otra copia del mismo aviso
+	// llegó antes y sin ellos): el radar la vuelve a mirar para las reglas que filtran por eso
+	placed?: boolean
 }
 
 export interface Owner {
@@ -326,8 +335,10 @@ export class Book {
 				onlyVip: !!d.only_vip,
 				requirements: d.requirements && Object.keys(d.requirements).length ? d.requirements : null,
 				message: had?.message,
-				bank: d.bank === undefined ? had?.bank : bankOf(d.bank),
-				place: d.place_detail === undefined ? had?.place : placeOf(d.place_detail),
+				// Cada aviso llega dos veces (webhook y stream) y una copia puede venir sin banco ni lugar: la del mismo momento no
+				// borra lo que trajo la otra. Un cambio posterior que lo quita, sí
+				bank: bankOf(d.bank) ?? (d.bank === undefined || at === had?.updatedAt ? had?.bank : undefined),
+				place: placeOf(d.place_detail) ?? (d.place_detail === undefined || at === had?.updatedAt ? had?.place : undefined),
 				createdAt: had?.createdAt ?? at,
 				updatedAt: at,
 			}
@@ -343,7 +354,8 @@ export class Book {
 			else if (d.change === 'returned') a = act('returned', usd - had.usd)
 			else if (price !== had.price || usd !== had.usd) a = act('edited', usd)
 			else a = null
-			return out(true, a, !!o.owner && !this.owners.has(o.owner))
+			const r = out(true, a, !!o.owner && !this.owners.has(o.owner))
+			return r && had && !a && ((o.bank && !had.bank) || (o.place && !had.place)) ? { ...r, placed: true } : r
 		}
 		// Sale del libro: tomada entera, cancelada por su dueño, cerrada o pausada. Pasar de fija a por rango no es salir
 		this.gone.set(d.uuid, at)

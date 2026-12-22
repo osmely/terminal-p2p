@@ -7,7 +7,7 @@
 import { COINS } from '../src/terminal/market.ts'
 import type { CompletedRates, P2POffer } from '../src/qvapay/types.ts'
 import { intentOf } from '../src/terminal/stats.ts'
-import { ACT_KEEP, ALARM_MS, feedRow, LAG_KEEP, lagStats, Book, DEEP_EVERY_MS, DEEP_PAGES, DEEP_TAKE, FEED_IDLE_MS, feedSign, FREE_EVERY_MS, HOUR_MS, LIVE_VERSION, exportPage, importPage, liveActive, POLL_MS, QVAPAY, READS_PER_MIN, RESYNC_MS, sideKey, sseEvents, STREAM_MAX_MS, STREAM_STALL_MS, TAKE, TICKS, TRADES_KEEP_MS, type Act, type BookRefs, type BookSnapshot, type FeedEvent, type FeedSample, type LiveEnv, type LiveOffer, type LiveState, type Owner, type Side, type Trade } from './livebook.ts'
+import { ACT_KEEP, ALARM_MS, feedInsert, feedRow, LAG_KEEP, lagStats, Book, DEEP_EVERY_MS, DEEP_PAGES, DEEP_TAKE, FEED_IDLE_MS, feedSign, FREE_EVERY_MS, HOUR_MS, LIVE_VERSION, exportPage, importPage, liveActive, POLL_MS, QVAPAY, READS_PER_MIN, RESYNC_MS, sideKey, sseEvents, STREAM_MAX_MS, STREAM_STALL_MS, TAKE, TICKS, TRADES_KEEP_MS, type Act, type BookRefs, type BookSnapshot, type FeedEvent, type FeedSample, type LiveEnv, type LiveOffer, type LiveState, type Owner, type Side, type Trade } from './livebook.ts'
 import { deliverNotice, NOTICE_MAX_AGE_MS, NOTICES_PER_HOUR, offerNotice, offerWatchers, WATCH_TTL_MS, type Notice } from './offeralerts.ts'
 import { alertOther, OtherMarkets, saveOther } from './othermarkets.ts'
 import { addCandle, candlePrice, markCandlesFrom, ownRefs, SLOT_MS } from './candles.ts'
@@ -307,6 +307,9 @@ export class LiveBook {
 			if (ch?.act) {
 				const o = this.book.offers.get(ch.act.uuid)
 				this.radar?.onAct(ch.act.kind, ch.act.uuid, o && { ...o, reopens: this.book.reopens.get(o.uuid)?.n ?? 0 }, rx)
+			} else if (ch?.placed) {
+				const o = this.book.offers.get(e.data.uuid)
+				if (o) this.radar?.onAct('placed', o.uuid, { ...o, reopens: this.book.reopens.get(o.uuid)?.n ?? 0 }, rx)
 			}
 			this.events++
 			this.lastEvent = Date.now()
@@ -360,7 +363,8 @@ export class LiveBook {
 		if (prune) this.feedPrunedAt = Date.now()
 		this.ctx.waitUntil(
 			(async () => {
-				await this.env.DB.prepare(`INSERT OR IGNORE INTO feed_log (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+				// El mismo aviso llega por el webhook y por el stream: una fila, con el banco y el lugar de la copia que los traiga
+				await this.env.DB.prepare(feedInsert(cols))
 					.bind(...Object.values(r))
 					.run()
 				if (prune) await this.env.DB.prepare('DELETE FROM feed_log WHERE t < ?').bind(Date.now() - 30 * 86_400_000).run()
