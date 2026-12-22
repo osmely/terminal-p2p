@@ -103,6 +103,7 @@ export function feedRow(e: FeedEvent, rx: number, username: string | null) {
 	if (!d?.uuid || !TICKS.has(d.coin) || (d.type !== 'buy' && d.type !== 'sell') || typeof e.event !== 'string') return null
 	const n = (v: unknown) => (v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null)
 	const sent = ts(e.sent_at) || null
+	const place = placeOf(d.place_detail)
 	return {
 		t: ts(d.updated_at) || sent || rx,
 		rx,
@@ -125,6 +126,9 @@ export function feedRow(e: FeedEvent, rx: number, username: string | null) {
 		only_vip: d.only_vip == null ? null : d.only_vip ? 1 : 0,
 		req: d.requirements && Object.keys(d.requirements).length ? JSON.stringify(d.requirements).slice(0, 300) : null,
 		pause: d.pause?.reason ? String(d.pause.reason).slice(0, 20) : null,
+		prov: place?.prov ?? null,
+		muni: place?.muni ?? null,
+		bank: bankOf(d.bank) ?? null,
 	}
 }
 

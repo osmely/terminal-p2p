@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { P2POffer } from '../src/qvapay/types.ts'
 import { Book, feedRow, feedSign, lagStats, feedSigned, feedWebhook, liveSocket, sseEvents, type FeedEvent, type LiveEnv } from '../worker/livebook.ts'
@@ -390,6 +392,23 @@ test('historial del feed: cada aviso como una fila, con su hora de QvaPay, la de
 	// Sin hora de QvaPay: la de llegada. De un mercado que no es del terminal: nada
 	assert.equal(feedRow(ev('p2p.created', { updated_at: undefined }), T + 7, null)!.t, T + 7)
 	assert.equal(feedRow(ev('p2p.created', { coin: 'NADA' }), T, null), null)
+	// El lugar (efectivo) y el banco (tarjetas), si vienen
+	const c = feedRow(ev('p2p.created', { coin: 'USDCASH', place_detail: { province: 'Artemisa', municipality: 'San Antonio de los Baños' }, bank: null }), T, null)!
+	assert.deepEqual([c.prov, c.muni, c.bank], ['Artemisa', 'San Antonio de los Baños', null])
+	const b = feedRow(ev('p2p.created', { bank: 'Metropolitano', place_detail: null }), T, null)!
+	assert.deepEqual([b.prov, b.muni, b.bank], [null, null, 'METROPOLITANO'])
+	assert.deepEqual([r.prov, r.muni, r.bank], [null, null, null])
+})
+
+test('historial del feed: cada campo de la fila tiene su columna en feed_log', () => {
+	const db = new DatabaseSync(':memory:')
+	const dir = new URL('../migrations/', import.meta.url)
+	for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {
+		const sql = readFileSync(new URL(f, dir), 'utf8').replace(/--.*$/gm, '')
+		if (/feed_log/.test(sql)) for (const s of sql.split(';')) if (/(TABLE|INDEX)[^;]*feed_log/i.test(s)) db.exec(s)
+	}
+	const cols = new Set((db.prepare('PRAGMA table_info(feed_log)').all() as { name: string }[]).map((c) => c.name))
+	assert.deepEqual(Object.keys(feedRow(ev('p2p.created', {}), T, null)!).filter((k) => !cols.has(k)), [])
 })
 
 test('soltadas: cada vez que una oferta vuelve tras tomarla se cuenta una vez (aunque el aviso llegue dos veces) y sale en el libro', () => {
