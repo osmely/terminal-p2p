@@ -89,6 +89,10 @@ export interface FeedEvent {
 		// La pausa vigente (va en todos los eventos): la puso su dueño (sin fin) o es la automática tras irse quien la tomó
 		// (taker_left, vuelve sola en until). Una oferta open con pausa no se puede tomar: está fuera del libro
 		pause?: Pause | null
+		// Desde dic 2026 el stream también trae el banco (transferencias) y el lugar de la entrega (efectivo), igual que la
+		// lectura del libro: así una oferta nueva entra ya con ellos, sin esperar a la siguiente lectura
+		bank?: string | null
+		place_detail?: { province?: string | null; municipality?: string | null } | null
 	}
 }
 
@@ -318,8 +322,8 @@ export class Book {
 				onlyVip: !!d.only_vip,
 				requirements: d.requirements && Object.keys(d.requirements).length ? d.requirements : null,
 				message: had?.message,
-				bank: had?.bank,
-				place: had?.place,
+				bank: d.bank === undefined ? had?.bank : bankOf(d.bank),
+				place: d.place_detail === undefined ? had?.place : placeOf(d.place_detail),
 				createdAt: had?.createdAt ?? at,
 				updatedAt: at,
 			}

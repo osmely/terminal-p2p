@@ -410,3 +410,19 @@ test('soltadas: cada vez que una oferta vuelve tras tomarla se cuenta una vez (a
 	b.pruneTrades(T + 4 * 86_400_000)
 	assert.equal(b.reopens.has('o1'), false)
 })
+
+test('feed: el banco y el lugar de la entrega llegan en el stream y entran con la oferta (sin el campo, se queda lo que había)', () => {
+	const b = new Book()
+	b.apply(ev('p2p.created', { bank: 'Metropolitano' }), T)
+	assert.equal(b.levels('BANK_CUP', 'ask')[0].bank, 'METROPOLITANO')
+	// Un evento sin el campo no lo borra; con null (la oferta no tiene banco), sí
+	b.apply(ev('p2p.range_updated', { offer_kind: 'flexible', available_amount: '15', order_min: '5', order_max: '15' }, 3), T)
+	assert.equal(b.levels('BANK_CUP', 'ask')[0].bank, 'METROPOLITANO')
+	b.apply(ev('p2p.range_updated', { offer_kind: 'flexible', available_amount: '14', order_min: '5', order_max: '14', bank: null }, 4), T)
+	assert.equal(b.levels('BANK_CUP', 'ask')[0].bank, undefined)
+	b.apply(ev('p2p.created', { uuid: 'c1', coin: 'USDCASH', amount: '210', receive: '200', place_detail: { province: 'Camagüey', municipality: 'Vertientes' } }), T)
+	assert.deepEqual(b.levels('USDCASH', 'ask')[0].place, { prov: 'Camagüey', muni: 'Vertientes' })
+	// Tal como llegó del stream el 21 dic 2026 (con province_code y sin municipio)
+	b.apply(ev('p2p.created', { uuid: 'c2', coin: 'USDCASH', amount: '1', receive: '1.2', place_detail: { province_code: 'LHA', province: 'La Habana', municipality: null } as never }), T)
+	assert.deepEqual(b.levels('USDCASH', 'ask').find((l) => l.uuid === 'c2')?.place, { prov: 'La Habana', muni: null })
+})
