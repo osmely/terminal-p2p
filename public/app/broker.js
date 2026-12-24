@@ -539,7 +539,8 @@ const HIST_SHOW = 50
 const hist = { user: null, rows: null, loading: false, page: 0, pages: 0, error: null, show: HIST_SHOW, open: new Set() }
 const histCache = () => {
 	const c = store.getMine(HIST_KEY, null)
-	return c && c.v === 1 ? c : { v: 1, rows: [], finals: [], complete: false, next: 1 }
+	// v2: QvaPay solo entrega 50 por consulta y el historial de antes podía quedarse corto: se vuelve a leer entero
+	return c && c.v === 2 ? c : { v: 2, rows: c?.rows ?? [], finals: c?.finals ?? [], complete: false, next: 1 }
 }
 async function loadHistory() {
 	if (!bk.acct.connected || hist.loading) return
@@ -560,17 +561,17 @@ async function loadHistory() {
 			const r = await api(`/history?page=${page}`)
 			// Se cambió de cuenta mientras leía: lo leído no es de la de ahora
 			if (bk.acct.username !== user) break
-			hist.pages = Math.max(1, Math.ceil(r.total / 50))
+			if (page < 1000) hist.pages = Math.max(1, Math.ceil(r.total / 50))
 			for (const row of r.done) byId.set(row.id, row)
 			const known = r.offers.every((o) => o.final && finals.has(o.uuid))
 			for (const o of r.offers) if (o.final) finals.add(o.uuid)
 			const rows = [...byId.values()].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
 			const complete = cache.complete || !r.more
-			store.setMine(HIST_KEY, { v: 1, rows, finals: [...finals], complete, next: r.more ? page + 1 : 1 })
+			store.setMine(HIST_KEY, { v: 2, rows, finals: [...finals], complete, next: r.more ? r.next : 1 })
 			hist.rows = rows
 			paintHistMonths()
 			if (!r.more || (cache.complete && known)) break
-			page++
+			page = r.next
 			await new Promise((ok) => setTimeout(ok, HIST_PAUSE_MS))
 			if (!bk.acct.connected) break
 		}
@@ -625,7 +626,7 @@ const paintHistMonths = () => {
 }
 const histStatus = () =>
 	hist.loading
-		? `<p class="hist-status">${hist.pages ? tl('broker.histReading', { page: String(hist.page), pages: String(hist.pages) }) : tl('broker.histStart')}</p>`
+		? `<p class="hist-status">${hist.pages ? tl('broker.histReading', { page: String(Math.min(hist.page, hist.pages)), pages: String(hist.pages) }) : tl('broker.histStart')}</p>`
 		: hist.error
 			? `<p class="hist-status bad">${esc(hist.error)} · <button class="link" data-hist-retry>${tl('broker.histRetry')}</button></p>`
 			: ''

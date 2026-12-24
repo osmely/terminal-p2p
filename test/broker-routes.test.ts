@@ -438,7 +438,10 @@ test('historial: las completadas de una página, con las partes de tus ofertas p
 	assert.equal(finals.c1, true)
 	assert.equal(finals.f1, true)
 	assert.equal(finals.a1, false)
-	assert.equal(body.more, false)
+	// Solo falta mirar las de rango cerradas a medias
+	assert.equal(body.more, true)
+	const last = (await get(`/history?page=${body.next}`)).body
+	assert.equal(last.more, false)
 })
 
 test('mis operaciones: la por rango tuya tomada entera (QvaPay la da por «completed») sigue mostrando su operación en curso', async () => {
@@ -466,4 +469,63 @@ test('mis operaciones: la por rango tuya tomada entera (QvaPay la da por «compl
 	const third = (await get('/trades')).body
 	assert.deepEqual(reads, [])
 	assert.equal(third.trades.find((x: { id: string }) => x.id === 'r1:ord1').status, 'completed')
+})
+
+// QvaPay como el 24 dic 2026: dice el total de verdad, pero entrega 50 por consulta y la página 2 llega vacía
+function capped(fake: { client: unknown }, rows: Record<string, unknown>[]) {
+	const asked: string[] = []
+	;(fake.client as { listOffers: unknown }).listOffers = async (q: Record<string, unknown>) => {
+		asked.push([q.type, q.coin, q.status, q.page].filter(Boolean).join('/'))
+		const all = rows.filter((o) => (!q.type || o.type === q.type) && (!q.coin || o.coin === q.coin) && (!q.offer_kind || o.offer_kind === q.offer_kind) && (q.status ? o.status === q.status : o.status !== 'cancelled'))
+		return { current_page: Number(q.page ?? 1), per_page: 50, total: all.length, data: Number(q.page ?? 1) > 1 ? [] : all.slice(0, 50) }
+	}
+	return asked
+}
+const me = { uuid: 'me', username: 'yo' }
+const other = { uuid: 's1', username: 'otro' }
+const many = (n: number, type: string, coin = 'BANK_CUP') =>
+	Array.from({ length: n }, (_, i) => ({ uuid: `${type}-${coin}-${i}`, type, coin, offer_kind: 'fixed', amount: '10', receive: '11000', status: 'completed', updated_at: '2026-12-01T10:00:00Z', User: other, Peer: me }))
+async function walk(get: (p: string) => Promise<{ body: Record<string, any> }>) {
+	const ids = new Set<string>()
+	let page: number | null = 1
+	let n = 0
+	while (page && n++ < 60) {
+		const { body } = await get(`/history?page=${page}`)
+		for (const r of body.done) ids.add(r.id)
+		page = body.more ? body.next : null
+	}
+	assert.ok(n < 60)
+	return ids
+}
+
+test('estadísticas y completadas: con más de 50, las que QvaPay no entrega se piden aparte (57 son 57)', async () => {
+	const { fake, get } = await setup()
+	const asked = capped(fake, [...many(40, 'sell'), ...many(17, 'buy')])
+	const { body } = await get('/stats')
+	assert.deepEqual([body.stats.completed, body.partial, body.done.length], [57, false, 57])
+	assert.deepEqual(asked, ['1', '2', 'buy/1', 'sell/1', 'cancelled/1'])
+	assert.equal((await walk(get)).size, 57)
+})
+
+test('estadísticas y completadas: si tampoco caben por lado, por mercado; y si aún faltan, se dice', async () => {
+	const { fake, get } = await setup()
+	capped(fake, [...many(45, 'sell'), ...many(30, 'sell', 'ETECSA'), ...many(20, 'buy')])
+	const { body } = await get('/stats')
+	assert.equal(body.stats.completed, 95)
+	assert.equal((await walk(get)).size, 95)
+	capped(fake, [...many(70, 'sell'), ...many(5, 'buy')])
+	const big = (await get('/stats')).body
+	assert.deepEqual([big.stats.completed, big.partial], [55, true])
+})
+
+test('estadísticas: cada parte completada de tu oferta por rango cuenta, también si la cerraste a medias', async () => {
+	const { fake, get } = await setup()
+	const order = (uuid: string, status = 'completed') => ({ uuid, status, amount: '10', receive: '2500', created_at: '2026-12-01T10:00:00Z', Taker: other })
+	const range = (uuid: string, status: string, Orders: unknown[]) => ({ uuid, type: 'sell', coin: 'ETECSA', offer_kind: 'flexible', amount: '50', receive: '12500', status, updated_at: '2026-12-01T10:00:00Z', User: me, Orders })
+	const rows = [range('r1', 'completed', [order('a'), order('b'), order('c')]), range('r2', 'cancelled', [order('d'), order('e', 'cancelled')])]
+	for (const r of rows) (fake.offers as Record<string, unknown>)[r.uuid] = r
+	capped(fake, rows)
+	const { body } = await get('/stats')
+	assert.deepEqual([body.stats.completed, body.stats.asOwner, body.stats.usdSold], [4, 4, 40])
+	assert.equal((await walk(get)).size, 4)
 })

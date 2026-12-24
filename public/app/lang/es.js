@@ -1044,7 +1044,7 @@
 	'acct.boughtAt': 'Compraste a',
 	'acct.soldAt': 'Vendiste a',
 	'acct.topPeers': 'Con quién más operas',
-	'acct.basisPartial': 'Con tus últimas 200 ofertas y tomas',
+	'acct.basisPartial': 'Con las ofertas y tomas que QvaPay deja leer (tienes más)',
 	'acct.basisAll': 'Con todas tus ofertas y tomas',
 	'acct.since': ', desde el {date}',
 	'acct.basisEnd': '. Con tus datos de QvaPay. No se guarda.',

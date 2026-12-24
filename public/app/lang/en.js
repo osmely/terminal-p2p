@@ -1044,7 +1044,7 @@
 	'acct.boughtAt': 'Bought at',
 	'acct.soldAt': 'Sold at',
 	'acct.topPeers': 'Who you trade with most',
-	'acct.basisPartial': 'Based on your last 200 offers and takes',
+	'acct.basisPartial': 'Based on the offers and takes QvaPay lets us read (you have more)',
 	'acct.basisAll': 'Based on all your offers and takes',
 	'acct.since': ', since {date}',
 	'acct.basisEnd': '. From your QvaPay data. Nothing is stored.',

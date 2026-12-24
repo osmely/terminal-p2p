@@ -8,7 +8,7 @@ import { logger } from '../log.ts'
 import { locale, tl } from '../i18n.ts'
 import { QvaPayError, type QvaPayClient } from '../qvapay/client.ts'
 import type { Priority } from '../ratelimit.ts'
-import { num, type CreateOfferBody, type EditOfferBody, type Me, type P2POffer, type P2POrder, type P2PUser, type PaymentField, type Requirements } from '../qvapay/types.ts'
+import { num, type CreateOfferBody, type EditOfferBody, type ListParams, type Me, type OfferType, type P2POffer, type P2POrder, type P2PUser, type PaymentField, type Requirements } from '../qvapay/types.ts'
 import { bankOf, COINS, type Market } from '../terminal/market.ts'
 import { pendingCount, tradeAlerts } from './alerts.ts'
 import { inCuba } from '../../worker/rates.ts'
@@ -378,31 +378,9 @@ export class Broker {
 
 	// ── Operaciones ─────────────────────────────────────────────────────
 
-	// «Mi cuenta»: estadísticas con tus últimas ofertas y tomas (hasta STATS_PAGES páginas de QvaPay)
-	private async stats(acc: Account) {
-		const trades: Trade[] = []
-		let pages = 0
-		let more = true
-		while (more && pages < STATS_PAGES) {
-			const list = await acc.client.listOffers({ my: true, take: 50, page: ++pages })
-			trades.push(...toTrades(list.data, acc.me.uuid, true).trades)
-			more = list.data.length === 50 && pages * 50 < list.total
-		}
-		// done: cada operación completada (lo justo para las ganancias de Pro en «Mi cuenta», que se calculan aquí mismo)
-		const done = trades
-			.filter((t) => t.status === 'completed')
-			.map((t) => ({ at: t.updatedAt, coin: t.coin, side: t.side, offerType: t.offerType, role: t.role, usd: t.usd, coinAmount: t.coinAmount, price: t.price, peer: t.counterparty?.username ?? null }))
-		return json(200, { stats: tradeStats(trades), partial: more, done })
-	}
-
-	// «Completadas» con todo tu historial: una página de tus ofertas y tomas de QvaPay (el terminal las pide todas, una
-	// tras otra, y las guarda). Las partes que otros tomaron de tus ofertas por rango solo vienen en su detalle
-	private async history({ url }: Ctx, acc: Account) {
-		const page = Math.min(1000, Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1)))
-		const list = await acc.client.listOffers({ my: true, take: HISTORY_TAKE, page })
-		const { trades } = toTrades(list.data, acc.me.uuid)
-		const flex = list.data.filter((o) => o.offer_kind === 'flexible' && o.User?.uuid === acc.me.uuid)
-		const parts = await Promise.all(
+	// Las partes que otros tomaron de tus ofertas por rango: solo vienen en su detalle. null si no se pudo leer
+	private rangeParts(acc: Account, flex: P2POffer[]) {
+		return Promise.all(
 			flex.map((o) =>
 				acc.client
 					.getOffer(o.uuid)
@@ -410,14 +388,72 @@ export class Broker {
 					.catch(() => null),
 			),
 		)
+	}
+
+	// «Mi cuenta»: estadísticas con todas tus ofertas y tomas que QvaPay deja leer (ver mineSlice)
+	private async stats(acc: Account) {
+		const offers = new Map<string, P2POffer>()
+		// true si QvaPay dice que hay más de las que entregó
+		const read = async (q: ListParams, maxPages = STATS_PAGES) => {
+			let n = 0
+			for (let page = 1; ; page++) {
+				const list = await acc.client.listOffers({ ...q, my: true, take: HISTORY_TAKE, page })
+				for (const o of list.data) offers.set(o.uuid, o)
+				n += list.data.length
+				if (list.data.length < HISTORY_TAKE || n >= list.total || page >= maxPages) return n < list.total
+			}
+		}
+		let partial = await read({})
+		if (partial) {
+			const short: OfferType[] = []
+			for (const type of ['buy', 'sell'] as const) if (await read({ type }, 1)) short.push(type)
+			partial = short.length > 0
+			if (partial) {
+				// Aún no caben: por mercado, primero los que más usas y sin pasar de STATS_SLICES consultas
+				const uses = new Map<string, number>()
+				for (const o of offers.values()) uses.set(o.coin, (uses.get(o.coin) ?? 0) + 1)
+				const slices = COINS.map((c) => c.tick)
+					.sort((a, b) => (uses.get(b) ?? 0) - (uses.get(a) ?? 0))
+					.flatMap((coin) => short.map((type) => ({ coin, type })))
+				partial = slices.length > STATS_SLICES
+				for (const q of slices.slice(0, STATS_SLICES)) if (await read(q, 1)) partial = true
+			}
+		}
+		// Las de rango que cerraste a medias salen como canceladas, pero sus partes completadas cuentan
+		await read(FLEX_CLOSED, 1)
+		const list = [...offers.values()]
+		const flex = list.filter((o) => o.offer_kind === 'flexible' && o.User?.uuid === acc.me.uuid).slice(0, STATS_FLEX)
+		const parts = await this.rangeParts(acc, flex)
+		const readIds = new Set(flex.filter((_, i) => parts[i]).map((o) => o.uuid))
+		const trades = [...toTrades(list, acc.me.uuid, true).trades.filter((t) => !(t.role === 'owner' && readIds.has(t.offerUuid))), ...parts.flatMap((p) => p ?? [])]
+		// done: cada operación completada (lo justo para las ganancias de Pro en «Mi cuenta», que se calculan aquí mismo)
+		const done = trades
+			.filter((t) => t.status === 'completed')
+			.map((t) => ({ at: t.updatedAt, coin: t.coin, side: t.side, offerType: t.offerType, role: t.role, usd: t.usd, coinAmount: t.coinAmount, price: t.price, peer: t.counterparty?.username ?? null }))
+		return json(200, { stats: tradeStats(trades), partial, done })
+	}
+
+	// «Completadas» con todo tu historial: una página de tus ofertas y tomas de QvaPay (el terminal las pide todas, una
+	// tras otra siguiendo «next», y las guarda). Desde EXTRA_PAGE, los trozos de mineSlice. Las partes que otros tomaron de
+	// tus ofertas por rango solo vienen en su detalle
+	private async history({ url }: Ctx, acc: Account) {
+		const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1))
+		const extra = mineSlice(page)
+		const list = await acc.client.listOffers({ my: true, take: HISTORY_TAKE, ...(extra ?? { page: Math.min(1000, page) }) })
+		const { trades } = toTrades(list.data, acc.me.uuid)
+		const flex = list.data.filter((o) => o.offer_kind === 'flexible' && o.User?.uuid === acc.me.uuid)
+		const parts = await this.rangeParts(acc, flex)
 		const flexIds = new Set(flex.map((o) => o.uuid))
 		const done = [...trades.filter((t) => !(t.role === 'owner' && flexIds.has(t.offerUuid))), ...parts.flatMap((p) => p ?? [])]
 			.filter((t) => t.status === 'completed')
 			.map((t) => ({ id: t.id, offer: t.offerUuid, order: t.order, at: t.updatedAt, coin: t.coin, side: t.side, usd: t.usd, coinAmount: t.coinAmount, price: t.price, peer: t.counterparty?.username ?? null }))
 		// Las ofertas que ya no cambian (y cuyo detalle se pudo leer): al actualizar, el terminal para al llegar a ellas
 		const offers = list.data.map((o) => ({ uuid: o.uuid, final: FINAL.has(o.status) && (!flexIds.has(o.uuid) || parts[flex.indexOf(o)] !== null) }))
-		return json(200, { page, total: list.total, more: page * HISTORY_TAKE < list.total, done, offers })
+		const got = extra ? list.data.length : (Math.min(1000, page) - 1) * HISTORY_TAKE + list.data.length
+		const next = nextMine(page, list.data.length, got < list.total)
+		return json(200, { page, total: list.total, more: next !== null, next, done, offers })
 	}
+
 
 	private async trades(acc: Account) {
 		const list = await acc.client.listOffers({ my: true, take: 50 })
@@ -1247,6 +1283,32 @@ function payDetails(v: unknown) {
 // Páginas de 50 que lee «Mi cuenta» para las estadísticas
 const STATS_PAGES = 4
 const HISTORY_TAKE = 50
+// Consultas por mercado y detalles de ofertas por rango que se leen como mucho para las estadísticas
+const STATS_SLICES = 10
+const STATS_FLEX = 40
+// QvaPay entrega como mucho 50 de tus ofertas por consulta aunque diga que hay más (la página siguiente llega vacía; visto
+// el 24 dic 2026). Las que faltan salen pidiéndolas aparte: compras, ventas y, si aún no caben, por mercado. En
+// «Completadas» cada trozo es una «página» desde EXTRA_PAGE
+const EXTRA_PAGE = 2001
+const COIN_PAGE = 2100
+const FLEX_PAGE = 2900
+const FLEX_CLOSED: ListParams = { status: 'cancelled', offer_kind: 'flexible' }
+const COIN_SLICES: ListParams[] = COINS.flatMap((c) => (['buy', 'sell'] as const).map((type) => ({ coin: c.tick, type })))
+function mineSlice(page: number): ListParams | null {
+	if (page < EXTRA_PAGE) return null
+	if (page === EXTRA_PAGE) return { type: 'buy' }
+	if (page < COIN_PAGE) return { type: 'sell' }
+	return COIN_SLICES[page - COIN_PAGE] ?? FLEX_CLOSED
+}
+// La página que sigue (null: ya está todo). short: QvaPay dice que hay más de las que entregó hasta ahí
+function nextMine(page: number, rows: number, short: boolean): number | null {
+	if (page < EXTRA_PAGE) return !short ? FLEX_PAGE : rows === HISTORY_TAKE && page < 1000 ? page + 1 : EXTRA_PAGE
+	// Compras (si no cupieron, se recuerda en el número de la de ventas) y ventas; por mercado solo si alguna no cupo
+	if (page === EXTRA_PAGE) return short ? EXTRA_PAGE + 2 : EXTRA_PAGE + 1
+	if (page < COIN_PAGE) return short || page === EXTRA_PAGE + 2 ? COIN_PAGE : FLEX_PAGE
+	if (page < COIN_PAGE + COIN_SLICES.length - 1) return page + 1
+	return page < FLEX_PAGE ? FLEX_PAGE : null
+}
 
 // El radar compra sin la lectura previa si vio la oferta hace como mucho FAST_MS
 export const FAST_MS = 3000
