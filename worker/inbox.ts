@@ -55,6 +55,8 @@ export function ctaOf(raw: string): string | null {
 	const v = raw.trim()
 	if (!v) return null
 	if (v === 'pro') return 'pro'
+	// Abre la ventana del Radar
+	if (v === 'radar') return 'radar'
 	// Abre un ticket de soporte en el terminal
 	if (/^soporte:\d{1,9}$/.test(v)) return v
 	try {

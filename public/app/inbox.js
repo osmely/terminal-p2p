@@ -36,6 +36,7 @@
 	function act(it) {
 		if (!it.cta) return
 		if (it.cta === 'pro') return typeof showPro === 'function' && showPro()
+		if (it.cta === 'radar') return document.getElementById('radarBtn')?.click()
 		if (it.cta.startsWith('soporte:')) return window.TPSupport?.open(Number(it.cta.slice(8)))
 		window.open(it.cta, '_blank', 'noopener')
 	}

@@ -174,3 +174,26 @@ test('al cambiar de cuenta, la marca del módulo Pro de la anterior se borra ant
 	await (await acc.get())!.client.me()
 	assert.equal(seen.at(-1)!.mark, null)
 })
+
+test('token que caduca con el terminal abierto: se cierra la sesión sola y sin aviso; con un fallo suelto de QvaPay, sigue', async (t) => {
+	let bad = 0
+	t.mock.method(globalThis, 'fetch', async () =>
+		// Tal como contesta QvaPay a un token borrado (24 dic 2026)
+		bad-- > 0 ? Response.json({ error: 'Unauthorized user not found', code: 'UNAUTHORIZED' }, { status: 401 }) : Response.json({ uuid: 'u1', username: 'ana', balance: 1 }),
+	)
+	const local = memStorage()
+	const acc = new BrowserAccounts({ storage: { session: memStorage(), local }, baseUrl: 'https://x/qp' })
+	await acc.connect('s', '1|prueba-aaaaaaaa', { remember: true })
+	const broker = new Broker({ accounts: acc, market: { wake() {} }, dryRun: false })
+	const me = async () => (await broker.handle(new Request('https://terminalp2p.com/api/broker/me')))!.json()
+	assert.equal((await me()).connected, true)
+	bad = 1
+	assert.equal((await me()).connected, true)
+	assert.equal(local.m.size, 1)
+	bad = 2
+	assert.deepEqual(await me(), { connected: false, dryRun: false })
+	assert.equal(local.m.size, 0)
+	// Pone otro y vuelve a entrar
+	await acc.connect('s', '2|prueba-bbbbbbbb', { remember: true })
+	assert.equal((await me()).connected, true)
+})

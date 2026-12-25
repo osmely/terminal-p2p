@@ -39,6 +39,7 @@ export interface AccountStore {
 }
 
 // Bloqueada desde el panel de Terminal P2P (el relé responde 403 con este código)
+const isUnauthorized = (err: unknown) => err instanceof QvaPayError && err.status === 401
 const isBlocked = (err: unknown): err is QvaPayError => err instanceof QvaPayError && err.code === 'TP_ACCOUNT_BLOCKED'
 
 const log = logger('broker')
@@ -310,6 +311,12 @@ export class Broker {
 			me = await acc.client.me()
 		} catch (err) {
 			if (isBlocked(err)) return off(err)
+			// El token caducó o lo borraron con el terminal abierto: se cierra la sesión sin decir nada, para que ponga otro
+			// (antes seguía «conectado» con los datos viejos). Se pregunta dos veces, por si fue un fallo suelto de QvaPay
+			if (isUnauthorized(err) && (await acc.client.me().then(() => false, isUnauthorized))) {
+				await this.accounts.disconnect(sid ?? '')
+				return json(200, { connected: false, dryRun: this.dryRun })
+			}
 			me = acc.me
 		}
 		acc.me = me
