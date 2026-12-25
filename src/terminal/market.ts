@@ -336,7 +336,7 @@ export class Market {
 			bid: c.bid,
 			reference: this.reference(tick),
 			averages24h: avg
-				? { average: avg.average, buy: avg.average_buy, sell: avg.average_sell, count: avg.count, windowHours: avg.window_hours ?? null }
+				? { average: avg.average, median: avg.median || null, buy: avg.average_buy, sell: avg.average_sell, count: avg.count, windowHours: avg.window_hours ?? null }
 				: null,
 			completed: c.completed,
 			// Ya se pidieron sus completadas (aunque no hubiera): hasta entonces la intención no se calcula

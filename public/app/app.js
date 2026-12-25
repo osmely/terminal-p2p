@@ -523,12 +523,23 @@ function render() {
 	drawActive()
 }
 
+// La mediana de lo completado que se enseña: la de QvaPay, normalmente de 24 h (la lista de completadas es de 48 h y en un
+// día de subida se queda muy por detrás). Sin ella, con menos de 3 operaciones o si su ventana es más larga, la de 48 h
+function doneMedianOf(b) {
+	const a = b.averages24h
+	const done = b.completed
+	const h = done?.window_hours ?? 48
+	if (a?.median && a.count >= 3 && a.windowHours && a.windowHours <= h) return { value: a.median, h: a.windowHours }
+	return { value: done ? median(done.offers) : null, h }
+}
+
 function renderStats(b, asks, bids) {
 	const ask = asks[0]?.price
 	const bid = bids[0]?.price
 	const mid = ask && bid ? (ask + bid) / 2 : (ask ?? bid)
 	const done = b.completed
 	const doneMedian = done ? median(done.offers) : null
+	const shown = doneMedianOf(b)
 	const within = (levels, side) =>
 		mid ? levels.filter((l) => (side === 'ask' ? l.price <= mid * 1.02 : l.price >= mid * 0.98)).reduce((s, l) => s + l.usd, 0) : 0
 	const crossed = ask && bid && bid > ask
@@ -537,7 +548,7 @@ function renderStats(b, asks, bids) {
 		[tl('app.statBestBid'), fmtP(bid), 'bid'],
 		[tl('app.statSpread'), ask && bid ? pct(ask / bid - 1) : '—', crossed ? 'warn' : ''],
 		[tl('app.statMid'), fmtP(mid), ''],
-		[tl('app.statMedian'), fmtP(doneMedian), '', tl('app.statMedianShort')],
+		[tl('app.statMedian', { h: shown.h }), fmtP(shown.value), '', tl('app.statMedianShort', { h: shown.h })],
 		[tl('app.statOps', { h: done?.window_hours ?? 48 }), done ? done.count.toLocaleString('en-US') : '—', ''],
 		[tl('app.statDepth'), mid ? `${fmtU(within(bids, 'bid'))} / ${fmtU(within(asks, 'ask'))}<small class="unit"> QUSD</small>` : '—', '', tl('app.statDepthShort')],
 	]
@@ -904,8 +915,9 @@ function renderInsight(b, asks, bids) {
 	} else if (ask && bid && bid.price > ask.price) out.push(window.TPProCross(b, asks, bids))
 	const done = b.completed
 	const m = done ? median(done.offers) : null
-	if (m && ask) out.push(`<li>${tl('app.askVsMedian', { pct: pct(ask.price / m - 1), median: fmtP(m), unit })}</li>`)
-	if (m && bid) out.push(`<li>${tl('app.bidVsMedian', { pct: pct(bid.price / m - 1) })}</li>`)
+	const shown = doneMedianOf(b)
+	if (shown.value && ask) out.push(`<li>${tl('app.askVsMedian', { pct: pct(ask.price / shown.value - 1), median: fmtP(shown.value), unit, h: shown.h })}</li>`)
+	if (shown.value && bid) out.push(`<li>${tl('app.bidVsMedian', { pct: pct(bid.price / shown.value - 1) })}</li>`)
 	const top = (levels) => {
 		const total = levels.reduce((s, l) => s + l.usd, 0)
 		if (!total) return null

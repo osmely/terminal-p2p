@@ -1500,10 +1500,11 @@ function marketRefs(coin) {
 		const asks = filtered(b.ask.levels)
 		const bids = filtered(b.bid.levels)
 		const m = b.completed ? median(b.completed.offers) : null
+		const shown = doneMedianOf(b)
 		// Recién cargado el libro aún no hay operaciones completadas: la referencia es el promedio público
 		const o = state.overview.find((c) => c.tick === coin)
 		const avg = o?.avgSell && o?.avgBuy ? (o.avgSell + o.avgBuy) / 2 : (o?.avgSell ?? o?.avgBuy ?? null)
-		return { refs: [[tl('broker.refBestAsk'), asks[0]?.price], [tl('broker.refBestBid'), bids[0]?.price], [tl('broker.refMedian'), m]].filter(([, p]) => p), mid: m ?? avg }
+		return { refs: [[tl('broker.refBestAsk'), asks[0]?.price], [tl('broker.refBestBid'), bids[0]?.price], [tl('broker.refMedian', { h: shown.h }), shown.value]].filter(([, p]) => p), mid: m ?? avg }
 	}
 	const o = state.overview.find((c) => c.tick === coin)
 	const refs = [[tl('broker.refAvgAsk'), o?.avgSell], [tl('broker.refAvgBid'), o?.avgBuy]].filter(([, p]) => p)
