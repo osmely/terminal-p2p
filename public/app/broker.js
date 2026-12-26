@@ -536,7 +536,9 @@ function renderTrades() {
 const HIST_KEY = 'p2pHistory'
 const HIST_PAUSE_MS = 2500
 const HIST_SHOW = 50
-const hist = { user: null, rows: null, loading: false, page: 0, pages: 0, error: null, show: HIST_SHOW, open: new Set() }
+const hist = { user: null, rows: null, loading: false, page: 0, pages: 0, error: null, show: HIST_SHOW, open: new Set(), later: [] }
+// Ofertas por rango cuyas partes se piden de una vez: tras cada tanda se pinta lo leído
+const HIST_PARTS = 3
 const histCache = () => {
 	const c = store.getMine(HIST_KEY, null)
 	// v2: QvaPay solo entrega 50 por consulta y el historial de antes podía quedarse corto: se vuelve a leer entero
@@ -558,18 +560,37 @@ async function loadHistory() {
 		for (;;) {
 			hist.page = page
 			renderTrades()
-			const r = await api(`/history?page=${page}`)
+			const r = await api(`/history?page=${page}&lazy=1`)
 			// Se cambió de cuenta mientras leía: lo leído no es de la de ahora
 			if (bk.acct.username !== user) break
 			if (page < 1000) hist.pages = Math.max(1, Math.ceil(r.total / 50))
 			for (const row of r.done) byId.set(row.id, row)
-			const known = r.offers.every((o) => o.final && finals.has(o.uuid))
+			const save = (complete, next) => {
+				hist.rows = [...byId.values()].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+				store.setMine(HIST_KEY, { v: 2, rows: hist.rows, finals: [...finals], complete, next })
+			}
+			// Las partes de tus ofertas por rango van aparte, de la más nueva a la más vieja: cada mes se ve en cuanto está.
+			// Las cerradas que ya se leyeron otro día no se piden más
+			const shut = new Set(r.later.filter((o) => o.closed).map((o) => o.uuid))
+			const known = r.offers.every((o) => (o.final || shut.has(o.uuid)) && finals.has(o.uuid))
 			for (const o of r.offers) if (o.final) finals.add(o.uuid)
-			const rows = [...byId.values()].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
-			const complete = cache.complete || !r.more
-			store.setMine(HIST_KEY, { v: 2, rows, finals: [...finals], complete, next: r.more ? r.next : 1 })
-			hist.rows = rows
+			hist.later = r.later.filter((o) => !(o.closed && finals.has(o.uuid))).sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+			save(cache.complete, page)
 			paintHistMonths()
+			while (hist.later.length) {
+				renderTrades()
+				const p = await api(`/history/parts?offers=${hist.later.slice(0, HIST_PARTS).map((o) => o.uuid).join(',')}`)
+				if (bk.acct.username !== user) return
+				for (const o of p.offers) {
+					for (const row of o.done) byId.set(row.id, row)
+					if (o.final) finals.add(o.uuid)
+				}
+				hist.later = hist.later.slice(HIST_PARTS)
+				save(cache.complete, page)
+				paintHistMonths()
+				if (!bk.acct.connected) return
+			}
+			save(cache.complete || !r.more, r.more ? r.next : 1)
 			if (!r.more || (cache.complete && known)) break
 			page = r.next
 			await new Promise((ok) => setTimeout(ok, HIST_PAUSE_MS))
@@ -579,6 +600,7 @@ async function loadHistory() {
 		hist.error = e.message
 	} finally {
 		hist.loading = false
+		if (bk.acct.username === user) hist.later = []
 		renderTrades()
 		paintHistMonths()
 	}
@@ -626,14 +648,14 @@ const paintHistMonths = () => {
 }
 const histStatus = () =>
 	hist.loading
-		? `<p class="hist-status">${hist.pages ? tl('broker.histReading', { page: String(Math.min(hist.page, hist.pages)), pages: String(hist.pages) }) : tl('broker.histStart')}</p>`
+		? `<p class="hist-status">${hist.later[0]?.at ? tl('broker.histMonth', { month: esc(histMonthName(histMonth(hist.later[0].at))) }) : hist.pages ? tl('broker.histReading', { page: String(Math.min(hist.page, hist.pages)), pages: String(hist.pages) }) : tl('broker.histStart')}</p>`
 		: hist.error
 			? `<p class="hist-status bad">${esc(hist.error)} · <button class="link" data-hist-retry>${tl('broker.histRetry')}</button></p>`
 			: ''
 
 // Otra cuenta en este navegador: su propio historial (y, si aún no se leyó, se lee)
 function histFor() {
-	if (hist.user !== bk.acct.username) Object.assign(hist, { user: bk.acct.username, rows: null, page: 0, pages: 0, error: null, show: HIST_SHOW, open: new Set() })
+	if (hist.user !== bk.acct.username) Object.assign(hist, { user: bk.acct.username, rows: null, page: 0, pages: 0, error: null, show: HIST_SHOW, open: new Set(), later: [] })
 	if (hist.rows === null && !hist.loading) queueMicrotask(loadHistory)
 }
 
@@ -663,19 +685,24 @@ function histMonthsHtml() {
 	const rows = historyRows(bk.trades.filter((t) => t.status === 'completed'))
 	const months = historyMonths(rows)
 	const now = histMonth(Date.now())
+	// Meses con ofertas por rango aún sin leer: sus números van a subir. Los que solo tienen de esas salen ya, en su sitio
+	const wait = new Set(hist.later.filter((o) => o.at).map((o) => histMonth(o.at)))
+	for (const m of wait) if (!months.has(m)) months.set(m, { n: 0, buy: 0, sell: 0, coins: new Map() })
 	const body = [...months]
+		.sort(([a], [b]) => b.localeCompare(a))
 		.map(([m, mo]) => {
 			const net = mo.buy - mo.sell
 			const name = histMonthName(m)
 			const [y, mo2] = m.split('-').map(Number)
 			const short = new Date(Date.UTC(y, mo2 - 1, 15)).toLocaleDateString(TPI18N.locale, { month: 'short', year: '2-digit', timeZone: 'UTC' }).replace('.', '')
-			return `<tr${m === now ? ' class="now"' : ''}><td class="hm-title">${esc(short)}</td><td class="r num">${mo.n}</td><td class="r num bid">${fmtM(mo.buy)}</td><td class="r num ask">${fmtM(mo.sell)}</td><td class="r num">${net >= 0 ? '+' : '−'}${fmtM(Math.abs(net))}</td>
+			if (!mo.n) return `<tr class="wait"><td class="hm-title">${esc(short)}</td><td class="r muted" colspan="5">${tl('broker.histWait')}</td></tr>`
+			return `<tr class="${m === now ? 'now' : ''}${wait.has(m) ? ' wait' : ''}"><td class="hm-title">${esc(short)}</td><td class="r num">${mo.n}${wait.has(m) ? '…' : ''}</td><td class="r num bid">${fmtM(mo.buy)}</td><td class="r num ask">${fmtM(mo.sell)}</td><td class="r num">${net >= 0 ? '+' : '−'}${fmtM(Math.abs(net))}</td>
 				<td class="r"><button type="button" class="icon-btn small dl-btn" data-dl="${m}" title="${tl('broker.dlMonth', { month: esc(name) })}" aria-label="${tl('broker.dlMonth', { month: esc(name) })}"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></td></tr>`
 		})
 		.join('')
 	return `<p class="sec-box-t">${tl('acct.byMonth')}</p>
 		${histStatus()}
-		${rows.length ? `<div class="hm-scroll"><table class="acct-table hm-table"><thead><tr><th>${tl('acct.month')}</th><th class="r">Ops</th><th class="r">${tl('broker.hmBuy')}</th><th class="r">${tl('broker.hmSell')}</th><th class="r">${tl('broker.dlNet')}</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` : hist.loading ? '' : `<p class="muted small">${tl('broker.noDone')}</p>`}`
+		${months.size ? `<div class="hm-scroll"><table class="acct-table hm-table"><thead><tr><th>${tl('acct.month')}</th><th class="r">Ops</th><th class="r">${tl('broker.hmBuy')}</th><th class="r">${tl('broker.hmSell')}</th><th class="r">${tl('broker.dlNet')}</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` : hist.loading ? '' : `<p class="muted small">${tl('broker.noDone')}</p>`}`
 }
 
 // Los clics del bloque de meses (en «Mi cuenta», que se repinta: se escucha en el documento)

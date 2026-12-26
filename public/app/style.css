@@ -1546,7 +1546,7 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 .hm-title::first-letter { text-transform: uppercase; }
 .hist-more { display: block; width: 100%; padding: 11px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--accent); font: 600 13px var(--sans); cursor: pointer; }
 /* Estadísticas: tus meses en una tabla con su propio scroll */
-#acctMonths .hist-status { padding: 6px 0; border: 0; }
+#acctMonths .hist-status, #acctBody > .stack > .hist-status { padding: 6px 0; border: 0; }
 .hm-scroll { max-height: 260px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; margin-top: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .hm-table { margin: 0; }
 .hm-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
@@ -1557,6 +1557,7 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 .hm-table .bid { color: var(--bid); }
 .hm-table .ask { color: var(--ask); }
 .hm-table tr.now .hm-title { color: var(--accent); }
+.hm-table tr.wait td { opacity: .65; }
 .hm-table .dl-btn { width: 24px; height: 24px; border: 0; background: none; }
 .hm-table { width: 100%; }
 .hist-scroll { max-height: max(320px, calc(100dvh - 330px)); overflow-y: auto; overscroll-behavior: contain; }

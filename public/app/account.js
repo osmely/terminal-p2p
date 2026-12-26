@@ -427,17 +427,29 @@ async function acctTelegram() {
 
 async function acctStats() {
 	$('acctBody').innerHTML = `<p class="muted">${tl('acct.readingTrades')}</p>`
+	// Primero lo que sale de una lectura; lo que falta (las partes de tus ofertas por rango) se afina por detrás
+	const open = () => acctTab === 'stats' && !!$('acctBody')
 	let r
 	try {
-		r = await api('/stats')
+		r = await api('/stats?quick=1')
 	} catch (e) {
-		$('acctBody').innerHTML = `<p class="empty">${esc(e.message)}</p>`
+		if (open()) $('acctBody').innerHTML = `<p class="empty">${esc(e.message)}</p>`
 		return
 	}
-	if (acctTab !== 'stats' || !$('acctBody')) return
+	if (!open()) return
+	drawStats(r)
+	if (!r.more) return
+	const box = $('acctBody')
+	const full = await api('/stats').catch(() => null)
+	// Se cerró la ventana, se cambió de pestaña o se volvió a entrar: esa ya lee lo suyo
+	if (!open() || $('acctBody') !== box) return
+	drawStats(full ?? { ...r, more: false, partial: true })
+}
+
+function drawStats(r) {
 	const s = r.stats
 	if (!s.completed && !s.cancelled) {
-		$('acctBody').innerHTML = `<p class="muted">${tl('acct.noTrades')}</p>`
+		$('acctBody').innerHTML = `<p class="muted">${tl(r.more ? 'acct.readingTrades' : 'acct.noTrades')}</p>`
 		return
 	}
 	const stat = (label, value, sub = '') => `<div class="peer-stat"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`
@@ -450,6 +462,7 @@ async function acctStats() {
 		.join('')
 	const peers = s.peers.map((p) => `<button type="button" class="chip-btn" data-acct-peer="${esc(p.username)}">@${esc(p.username)} <b class="mono">${p.ops}</b></button>`).join('')
 	$('acctBody').innerHTML = `<div class="stack">
+		${r.more ? `<p class="hist-status" role="status">${tl('acct.refining')}</p>` : ''}
 		${acctGainsSlot()}
 		<section class="sec-box">
 			<p class="sec-box-t">${tl('acct.yourTrades')}</p>

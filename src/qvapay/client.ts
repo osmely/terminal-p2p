@@ -140,9 +140,9 @@ export class QvaPayClient {
 		return this.request<CompletedRates>('GET', '/p2p/completed_pairs_average', { bucket: 'completed', query: { coin } })
 	}
 
-	listOffers(params: ListParams) {
+	listOffers(params: ListParams, urgent: Priority = false) {
 		const query: RequestOpts['query'] = { ...params, my: params.my ? 'true' : undefined }
-		return this.request<Paginated<P2POffer>>('GET', '/p2p', { bucket: 'list', query })
+		return this.request<Paginated<P2POffer>>('GET', '/p2p', { bucket: 'list', query, urgent })
 	}
 
 	// Tus acciones en QvaPay: posiciones, resumen e historial de compras y ventas (solo lectura)

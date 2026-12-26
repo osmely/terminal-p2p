@@ -194,6 +194,9 @@ export class Broker {
 	private seen: Seen | null = null
 	// Por rango tuyas que ya no están abiertas y cuyas órdenes ya terminaron: no se vuelven a leer mientras no cambien
 	private flexDone = new Map<string, { at: string; trades: Trade[] }>()
+	private flexReading = new Map<string, Promise<Trade[] | null>>()
+	// Las estadísticas enteras, un rato: volver a la pestaña no lo lee todo otra vez
+	private statsKept: { user: string; at: number; body: Record<string, unknown> } | null = null
 	private coinFields: Record<string, PaymentField[]> | null = null
 	// Por lado y mercado («sell:BANK_CUP» para vender, «buy:BANK_CUP» para comprar)
 	private swapQuotes = new Map<string, { user: string; at: number; offers: SwapOffer[] }>()
@@ -235,7 +238,9 @@ export class Broker {
 				case 'GET /trades':
 					return await this.trades(acc)
 				case 'GET /stats':
-					return await this.stats(acc)
+					return await this.stats(ctx, acc)
+				case 'GET /history/parts':
+					return await this.historyParts(ctx, acc)
 				case 'GET /history':
 					return await this.history(ctx, acc)
 				case 'GET /trade':
@@ -385,35 +390,64 @@ export class Broker {
 
 	// ── Operaciones ─────────────────────────────────────────────────────
 
-	// Las partes que otros tomaron de tus ofertas por rango: solo vienen en su detalle. null si no se pudo leer
-	private rangeParts(acc: Account, flex: P2POffer[]) {
-		return Promise.all(
-			flex.map((o) =>
-				acc.client
-					.getOffer(o.uuid)
-					.then((d) => orderTrades(d, acc.me.uuid))
-					.catch(() => null),
-			),
-		)
+	// Las partes que otros tomaron de tus ofertas por rango: solo vienen en su detalle. null si no se pudo leer. De pocas en
+	// pocas: «Mi cuenta» y «Completadas» leen a la vez y así ninguna espera a que la otra vacíe toda su lista
+	private async rangeParts(acc: Account, flex: P2POffer[]) {
+		const out: (Trade[] | null)[] = []
+		for (let i = 0; i < flex.length; i += PARTS_AT_ONCE) out.push(...(await Promise.all(flex.slice(i, i + PARTS_AT_ONCE).map((o) => this.flexRead(acc, o)))))
+		return out
+	}
+	private flexRead(acc: Account, o: P2POffer): Promise<Trade[] | null> {
+		const cached = this.flexCached(o)
+		if (cached) return Promise.resolve(cached)
+		// Si ya se está leyendo para otra pantalla, vale la misma lectura
+		const key = `${acc.me.uuid}:${o.uuid}`
+		let p = this.flexReading.get(key)
+		if (!p) {
+			p = acc.client
+				.getOffer(o.uuid)
+				.then((d) => this.flexKeep(o, d, orderTrades(d, acc.me.uuid)))
+				.catch(() => null)
+				.finally(() => this.flexReading.delete(key))
+			this.flexReading.set(key, p)
+		}
+		return p
+	}
+	private flexCached(o: P2POffer) {
+		const c = this.flexDone.get(o.uuid)
+		if (c && c.at !== (o.updated_at ?? '')) this.flexDone.delete(o.uuid) // cambió: lo guardado ya no vale
+		return c && c.at === (o.updated_at ?? '') ? c.trades : null
+	}
+	// Ya cerrada y sin nada en curso: queda guardada y no se vuelve a pedir mientras no cambie
+	private flexKeep(o: P2POffer, d: P2POffer, got: Trade[]) {
+		if (d.status !== 'open' && !got.some((t) => CHAT_ACTIVE.has(t.status))) this.flexDone.set(o.uuid, { at: o.updated_at ?? '', trades: got })
+		return got
 	}
 
-	// «Mi cuenta»: estadísticas con todas tus ofertas y tomas que QvaPay deja leer (ver mineSlice)
-	private async stats(acc: Account) {
+	// «Mi cuenta»: estadísticas con todas tus ofertas y tomas que QvaPay deja leer (ver mineSlice). ?quick=1: solo con la
+	// primera lectura, para enseñar algo ya (more: falta afinarlo), porque el detalle de cada oferta por rango se lee aparte
+	// y QvaPay deja pocas lecturas por segundo: con muchas, entero tarda más de un minuto
+	private async stats({ url }: Ctx, acc: Account) {
+		const quick = url.searchParams.get('quick') === '1'
+		const kept = this.statsKept?.user === acc.me.uuid && Date.now() - this.statsKept.at < STATS_KEEP_MS ? this.statsKept.body : null
+		if (kept) return json(200, kept)
 		const offers = new Map<string, P2POffer>()
 		// true si QvaPay dice que hay más de las que entregó
 		const read = async (q: ListParams, maxPages = STATS_PAGES) => {
 			let n = 0
 			for (let page = 1; ; page++) {
-				const list = await acc.client.listOffers({ ...q, my: true, take: HISTORY_TAKE, page })
+				const list = await acc.client.listOffers({ ...q, my: true, take: HISTORY_TAKE, page }, true)
 				for (const o of list.data) offers.set(o.uuid, o)
 				n += list.data.length
 				if (list.data.length < HISTORY_TAKE || n >= list.total || page >= maxPages) return n < list.total
 			}
 		}
-		let partial = await read({})
-		if (partial) {
+		// Un trozo que falla no tira lo demás: se dice que falta
+		const slice = (q: ListParams) => read(q, 1).catch(() => true)
+		let partial = await read({}, quick ? 1 : STATS_PAGES)
+		if (partial && !quick) {
 			const short: OfferType[] = []
-			for (const type of ['buy', 'sell'] as const) if (await read({ type }, 1)) short.push(type)
+			for (const type of ['buy', 'sell'] as const) if (await slice({ type })) short.push(type)
 			partial = short.length > 0
 			if (partial) {
 				// Aún no caben: por mercado, primero los que más usas y sin pasar de STATS_SLICES consultas
@@ -423,42 +457,65 @@ export class Broker {
 					.sort((a, b) => (uses.get(b) ?? 0) - (uses.get(a) ?? 0))
 					.flatMap((coin) => short.map((type) => ({ coin, type })))
 				partial = slices.length > STATS_SLICES
-				for (const q of slices.slice(0, STATS_SLICES)) if (await read(q, 1)) partial = true
+				for (const q of slices.slice(0, STATS_SLICES)) if (await slice(q)) partial = true
 			}
 		}
 		// Las de rango que cerraste a medias salen como canceladas, pero sus partes completadas cuentan
-		await read(FLEX_CLOSED, 1)
+		if (!quick) await read(FLEX_CLOSED, 1).catch(() => {})
 		const list = [...offers.values()]
 		const flex = list.filter((o) => o.offer_kind === 'flexible' && o.User?.uuid === acc.me.uuid).slice(0, STATS_FLEX)
-		const parts = await this.rangeParts(acc, flex)
+		const parts = quick ? flex.map((o) => this.flexCached(o)) : await this.rangeParts(acc, flex)
 		const readIds = new Set(flex.filter((_, i) => parts[i]).map((o) => o.uuid))
 		const trades = [...toTrades(list, acc.me.uuid, true).trades.filter((t) => !(t.role === 'owner' && readIds.has(t.offerUuid))), ...parts.flatMap((p) => p ?? [])]
 		// done: cada operación completada (lo justo para las ganancias de Pro en «Mi cuenta», que se calculan aquí mismo)
 		const done = trades
 			.filter((t) => t.status === 'completed')
 			.map((t) => ({ at: t.updatedAt, coin: t.coin, side: t.side, offerType: t.offerType, role: t.role, usd: t.usd, coinAmount: t.coinAmount, price: t.price, peer: t.counterparty?.username ?? null }))
-		return json(200, { stats: tradeStats(trades), partial, done })
+		const body = { stats: tradeStats(trades), partial, done, more: quick }
+		if (!quick) this.statsKept = { user: acc.me.uuid, at: Date.now(), body }
+		return json(200, body)
 	}
 
 	// «Completadas» con todo tu historial: una página de tus ofertas y tomas de QvaPay (el terminal las pide todas, una
 	// tras otra siguiendo «next», y las guarda). Desde EXTRA_PAGE, los trozos de mineSlice. Las partes que otros tomaron de
-	// tus ofertas por rango solo vienen en su detalle
+	// tus ofertas por rango solo vienen en su detalle: con ?lazy=1 no se esperan, y `later` dice cuáles faltan (con su
+	// fecha) para pedirlas aparte de pocas en pocas (/history/parts) y enseñar cada mes en cuanto está
 	private async history({ url }: Ctx, acc: Account) {
 		const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1))
 		const extra = mineSlice(page)
+		const lazy = url.searchParams.get('lazy') === '1'
 		const list = await acc.client.listOffers({ my: true, take: HISTORY_TAKE, ...(extra ?? { page: Math.min(1000, page) }) })
 		const { trades } = toTrades(list.data, acc.me.uuid)
 		const flex = list.data.filter((o) => o.offer_kind === 'flexible' && o.User?.uuid === acc.me.uuid)
-		const parts = await this.rangeParts(acc, flex)
+		const parts = lazy ? flex.map((o) => this.flexCached(o)) : await this.rangeParts(acc, flex)
 		const flexIds = new Set(flex.map((o) => o.uuid))
 		const done = [...trades.filter((t) => !(t.role === 'owner' && flexIds.has(t.offerUuid))), ...parts.flatMap((p) => p ?? [])]
 			.filter((t) => t.status === 'completed')
-			.map((t) => ({ id: t.id, offer: t.offerUuid, order: t.order, at: t.updatedAt, coin: t.coin, side: t.side, usd: t.usd, coinAmount: t.coinAmount, price: t.price, peer: t.counterparty?.username ?? null }))
+			.map(historyRow)
+		const later = lazy ? flex.filter((_, i) => parts[i] === null).map((o) => ({ uuid: o.uuid, at: o.updated_at ?? o.created_at ?? null, closed: FINAL.has(o.status) })) : []
 		// Las ofertas que ya no cambian (y cuyo detalle se pudo leer): al actualizar, el terminal para al llegar a ellas
 		const offers = list.data.map((o) => ({ uuid: o.uuid, final: FINAL.has(o.status) && (!flexIds.has(o.uuid) || parts[flex.indexOf(o)] !== null) }))
 		const got = extra ? list.data.length : (Math.min(1000, page) - 1) * HISTORY_TAKE + list.data.length
 		const next = nextMine(page, list.data.length, got < list.total)
-		return json(200, { page, total: list.total, more: next !== null, next, done, offers })
+		return json(200, { page, total: list.total, more: next !== null, next, done, offers, later })
+	}
+
+	// Las partes completadas de unas pocas de tus ofertas por rango (las `later` de history). final: ya no cambiará
+	private async historyParts({ url }: Ctx, acc: Account) {
+		const ids = [...new Set((url.searchParams.get('offers') ?? '').split(',').filter((x) => /^[\w-]{1,64}$/.test(x)))].slice(0, PARTS_AT_ONCE)
+		const offers = await Promise.all(
+			ids.map(async (uuid) => {
+				// Las estadísticas la leyeron, o la están leyendo, mientras tanto
+				await this.flexReading.get(`${acc.me.uuid}:${uuid}`)
+				const kept = this.flexDone.get(uuid)
+				if (kept) return { uuid, ok: true, final: true, done: kept.trades.filter((t) => t.status === 'completed').map(historyRow) }
+				const d = await acc.client.getOffer(uuid).catch(() => null)
+				if (!d) return { uuid, ok: false, final: false, done: [] }
+				const got = this.flexKeep(d, d, orderTrades(d, acc.me.uuid))
+				return { uuid, ok: true, final: FINAL.has(d.status) && !got.some((t) => CHAT_ACTIVE.has(t.status)), done: got.filter((t) => t.status === 'completed').map(historyRow) }
+			}),
+		)
+		return json(200, { offers })
 	}
 
 
@@ -477,8 +534,8 @@ export class Broker {
 		const flex = list.data
 			.filter((o) => o.User?.uuid === acc.me.uuid && o.offer_kind === 'flexible')
 			.flatMap((o) => {
-				const cached = this.flexDone.get(o.uuid)
-				if (cached && cached.at === (o.updated_at ?? '')) return void done.push(...cached.trades), []
+				const cached = this.flexCached(o)
+				if (cached) return void done.push(...cached), []
 				const had = previousOrders(o.uuid)
 				const taken = num(o.available_amount) < num(o.amount) - 1e-9
 				const rank = had.some((t) => CHAT_ACTIVE.has(t.status)) ? 0 : o.status === 'open' ? (taken || had.length ? 1 : -1) : now - Date.parse(o.updated_at ?? '') < FLEX_RECENT_MS ? 2 : -1
@@ -491,12 +548,7 @@ export class Broker {
 			flex.map((o) =>
 				acc.client
 					.getOffer(o.uuid)
-					.then((d) => {
-						const got = orderTrades(d, acc.me.uuid)
-						// Ya cerrada y sin nada en curso: queda guardada y no se vuelve a pedir mientras no cambie
-						if (d.status !== 'open' && !got.some((t) => CHAT_ACTIVE.has(t.status))) this.flexDone.set(o.uuid, { at: o.updated_at ?? '', trades: got })
-						return got
-					})
+					.then((d) => this.flexKeep(o, d, orderTrades(d, acc.me.uuid)))
 					.catch(() => previousOrders(o.uuid)),
 			),
 		)
@@ -1287,12 +1339,18 @@ function payDetails(v: unknown) {
 		.slice(0, 10)
 }
 
+// Una operación completada, como la guarda «Completadas»
+const historyRow = (t: Trade) => ({ id: t.id, offer: t.offerUuid, order: t.order, at: t.updatedAt, coin: t.coin, side: t.side, usd: t.usd, coinAmount: t.coinAmount, price: t.price, peer: t.counterparty?.username ?? null })
+
 // Páginas de 50 que lee «Mi cuenta» para las estadísticas
 const STATS_PAGES = 4
 const HISTORY_TAKE = 50
 // Consultas por mercado y detalles de ofertas por rango que se leen como mucho para las estadísticas
 const STATS_SLICES = 10
 const STATS_FLEX = 40
+// Detalles que se piden de una vez (el cupo de QvaPay es de 3 cada 5 s)
+const PARTS_AT_ONCE = 3
+const STATS_KEEP_MS = 2 * 60_000
 // QvaPay entrega como mucho 50 de tus ofertas por consulta aunque diga que hay más (la página siguiente llega vacía; visto
 // el 24 dic 2026). Las que faltan salen pidiéndolas aparte: compras, ventas y, si aún no caben, por mercado. En
 // «Completadas» cada trozo es una «página» desde EXTRA_PAGE
