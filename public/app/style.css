@@ -1160,6 +1160,11 @@ a.icon-btn { text-decoration: none; }
 .radar-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .radar-btn.on { color: var(--bid); border-color: color-mix(in srgb, var(--bid) 50%, var(--line)); background: var(--bid-bg); }
 .radar-btn.on .radar-dot { background: var(--bid); animation: radar-pulse 1.6s ease-out infinite; }
+/* Llegó a su tope del día: encendido, pero hoy solo avisa */
+.radar-btn.on.capped { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
+.radar-btn.on.capped .radar-dot { background: var(--warn); animation: none; }
+.radar-atcap { display: block; margin-top: 12px; }
+.hint .radar-atcap b { color: var(--ask); font-family: inherit; }
 @keyframes radar-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bid) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
 @media (prefers-reduced-motion: reduce) { .radar-btn.on .radar-dot { animation: none; } }
 .radar-state { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
