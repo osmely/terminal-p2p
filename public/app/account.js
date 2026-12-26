@@ -425,31 +425,47 @@ async function acctTelegram() {
 	}
 }
 
+// Salen de tu historial, el mismo de «Completadas»: mientras se lee, los números van subiendo
+let statsBox = null
+let statsBusy = false
 async function acctStats() {
-	$('acctBody').innerHTML = `<p class="muted">${tl('acct.readingTrades')}</p>`
-	// Primero lo que sale de una lectura; lo que falta (las partes de tus ofertas por rango) se afina por detrás
-	const open = () => acctTab === 'stats' && !!$('acctBody')
-	let r
-	try {
-		r = await api('/stats?quick=1')
-	} catch (e) {
-		if (open()) $('acctBody').innerHTML = `<p class="empty">${esc(e.message)}</p>`
-		return
-	}
-	if (!open()) return
-	drawStats(r)
-	if (!r.more) return
 	const box = $('acctBody')
-	const full = await api('/stats').catch(() => null)
-	// Se cerró la ventana, se cambió de pestaña o se volvió a entrar: esa ya lee lo suyo
-	if (!open() || $('acctBody') !== box) return
-	drawStats(full ?? { ...r, more: false, partial: true })
+	box.innerHTML = `<p class="muted">${tl('acct.readingTrades')}</p>`
+	statsBox = null
+	histFor()
+	// Lo nuevo desde la última vez
+	if (hist.rows !== null) readHistory()
+	statsBox = box
+	await refreshStats()
 }
+async function refreshStats() {
+	const open = () => acctTab === 'stats' && !!statsBox && $('acctBody') === statsBox && $('acctBody').isConnected
+	if (!open() || statsBusy || hist.rows === null || hist.user !== bk.acct.username) return
+	statsBusy = true
+	const more = hist.loading
+	const rows = historyRows(bk.trades.filter((t) => t.status === 'completed'))
+	const key = [more && !hist.complete, hist.error, hist.short, hist.cancelled, rows.length].join()
+	try {
+		if (statsBox.dataset.sig !== key) {
+			const r = await api('/stats', { rows, cancelled: hist.cancelled })
+			if (!open()) return
+			statsBox.dataset.sig = key
+			drawStats({ ...r, more: more && !hist.complete, partial: hist.short || !hist.complete })
+		}
+	} catch (e) {
+		if (open() && !statsBox.dataset.sig) statsBox.innerHTML = `<p class="empty">${esc(e.message)}</p>`
+	} finally {
+		statsBusy = false
+	}
+	// Cambió mientras se calculaba
+	if (more !== hist.loading) refreshStats()
+}
+window.addEventListener('tp:history', () => refreshStats())
 
 function drawStats(r) {
 	const s = r.stats
 	if (!s.completed && !s.cancelled) {
-		$('acctBody').innerHTML = `<p class="muted">${tl(r.more ? 'acct.readingTrades' : 'acct.noTrades')}</p>`
+		$('acctBody').innerHTML = r.more || hist.error ? `<div class="stack"><section class="sec-box" id="acctMonths">${histMonthsHtml()}</section></div>` : `<p class="muted">${tl('acct.noTrades')}</p>`
 		return
 	}
 	const stat = (label, value, sub = '') => `<div class="peer-stat"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`
@@ -478,7 +494,11 @@ function drawStats(r) {
 		${peers ? `<section class="sec-box"><p class="sec-box-t">${tl('acct.topPeers')}</p><div class="chips-row">${peers}</div></section>` : ''}
 		<p class="hint">${tl(r.partial ? 'acct.basisPartial' : 'acct.basisAll')}${s.since ? tl('acct.since', { date: acctDay(Date.parse(s.since)) }) : ''}${tl('acct.basisEnd')}</p></div>`
 	for (const b of $('acctBody').querySelectorAll('[data-acct-peer]')) b.onclick = () => showPeer(b.dataset.acctPeer)
-	if (TPPro.active) window.TPProGains?.render($('acctGains'), r)
+	if (TPPro.active) {
+		// Con el historial a medias, las ganancias y el CSV saldrían cortos: esperan a que esté entero
+		if (hist.complete) window.TPProGains?.render($('acctGains'), r)
+		else $('acctGains').innerHTML = `<p class="sec-box-t">${tl('acct.gains')}</p><p class="hint">${tl(r.more ? 'acct.gainsWait' : 'acct.gainsStop')}</p>`
+	}
 	else $('acctGainsPro')?.addEventListener('click', showPro)
 }
 

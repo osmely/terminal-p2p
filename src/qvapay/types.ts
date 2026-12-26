@@ -156,6 +156,10 @@ export interface ListParams {
 	my?: boolean
 	status?: OfferStatus
 	offer_kind?: 'fixed' | 'flexible'
+	// Con my: días (AAAA-MM-DD, UTC) de updated_at, los dos incluidos; y sin agrupar por estado, para que vengan por fecha
+	date_from?: string
+	date_to?: string
+	sortByStatus?: boolean
 	// Solo ofertas publicadas por cuentas VIP
 	vip_maker?: 1
 	// Solo las ofertas abiertas de ese usuario (UUID o username)

@@ -2,7 +2,7 @@
 // navegador: a nuestro servidor no llega nada.
 
 import { inCuba } from '../../worker/rates.ts'
-import type { Trade } from './trades.ts'
+import type { HistoryRow } from './routes.ts'
 
 export interface MarketStats {
 	coin: string
@@ -29,8 +29,7 @@ export interface TradeStats {
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-export function tradeStats(trades: Trade[]): TradeStats {
-	const done = trades.filter((t) => t.status === 'completed')
+export function tradeStats(done: HistoryRow[], cancelled: number): TradeStats {
 	const months = new Map<string, { usdBought: number; usdSold: number; ops: number }>()
 	const markets = new Map<string, { ops: number; usdBought: number; usdSold: number; coinBought: number; coinSold: number }>()
 	const peers = new Map<string, { ops: number; usd: number }>()
@@ -41,7 +40,7 @@ export function tradeStats(trades: Trade[]): TradeStats {
 		if (buy) usdBought += t.usd
 		else usdSold += t.usd
 		// El mes en hora de Cuba (una de las 21:00 del último día es de ese mes, no del siguiente)
-		const at = t.updatedAt ? Date.parse(t.updatedAt) : NaN
+		const at = t.at ? Date.parse(t.at) : NaN
 		const month = Number.isFinite(at) ? inCuba(at).toISOString().slice(0, 7) : ''
 		if (month) {
 			const m = months.get(month) ?? { usdBought: 0, usdSold: 0, ops: 0 }
@@ -60,7 +59,7 @@ export function tradeStats(trades: Trade[]): TradeStats {
 			k.coinSold += t.coinAmount
 		}
 		markets.set(t.coin, k)
-		const who = t.counterparty?.username
+		const who = t.peer
 		if (who) {
 			const p = peers.get(who) ?? { ops: 0, usd: 0 }
 			p.ops++
@@ -68,10 +67,10 @@ export function tradeStats(trades: Trade[]): TradeStats {
 			peers.set(who, p)
 		}
 	}
-	const dates = done.map((t) => t.updatedAt).filter((d): d is string => !!d).sort()
+	const dates = done.map((t) => t.at).filter((d): d is string => !!d).sort()
 	return {
 		completed: done.length,
-		cancelled: trades.filter((t) => t.status === 'cancelled').length,
+		cancelled,
 		asOwner: done.filter((t) => t.role === 'owner').length,
 		asTaker: done.filter((t) => t.role === 'taker').length,
 		usdBought: round2(usdBought),

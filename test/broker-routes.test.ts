@@ -425,23 +425,28 @@ test('historial: las completadas de una página, con las partes de tus ofertas p
 			],
 		},
 	})
-	const { status, body } = await get('/history?page=1')
+	const { status, body } = await get('/history')
 	assert.equal(status, 200)
-	const ids = body.done.map((r: { id: string }) => r.id).sort()
-	assert.deepEqual(ids, ['c1', 'f1:o1'])
-	const part = body.done.find((r: { id: string }) => r.id === 'f1:o1')
+	// La tuya por rango va aparte: su detalle se pide después
+	assert.deepEqual(body.done.map((r: { id: string }) => r.id), ['c1'])
+	assert.deepEqual(body.later.map((o: { uuid: string }) => o.uuid), ['f1'])
+	const [f1] = (await get('/history/parts?offers=f1')).body.offers
+	assert.deepEqual([f1.final, f1.done.map((r: { id: string }) => r.id)], [true, ['f1:o1']])
+	const part = f1.done[0]
 	assert.equal(part.side, 'buy')
 	assert.equal(part.usd, 20)
 	assert.equal(part.peer, 'otro')
 	// c1 y f1 ya no cambian; las dos en curso sí
 	const finals = Object.fromEntries(body.offers.map((o: { uuid: string; final: boolean }) => [o.uuid, o.final]))
 	assert.equal(finals.c1, true)
-	assert.equal(finals.f1, true)
+	assert.equal(finals.f1, false)
 	assert.equal(finals.a1, false)
+	// Ya leída, sale con las demás
+	const again = (await get('/history')).body
+	assert.deepEqual([again.done.length, again.later.length], [2, 0])
 	// Solo falta mirar las de rango cerradas a medias
-	assert.equal(body.more, true)
-	const last = (await get(`/history?page=${body.next}`)).body
-	assert.equal(last.more, false)
+	assert.equal(body.next, 'c')
+	assert.equal((await get('/history?cursor=c')).body.next, null)
 })
 
 test('mis operaciones: la por rango tuya tomada entera (QvaPay la da por «completed») sigue mostrando su operación en curso', async () => {
@@ -471,136 +476,112 @@ test('mis operaciones: la por rango tuya tomada entera (QvaPay la da por «compl
 	assert.equal(third.trades.find((x: { id: string }) => x.id === 'r1:ord1').status, 'completed')
 })
 
-// QvaPay como el 24 dic 2026: dice el total de verdad, pero entrega 50 por consulta y la página 2 llega vacía
-function capped(fake: { client: unknown }, rows: Record<string, unknown>[]) {
+// QvaPay: entrega `cap` por consulta (y la página 2, vacía, como el 24 dic 2026), de la más nueva a la más vieja, y
+// filtra por días de updated_at
+function capped(fake: { client: unknown }, rows: Record<string, any>[], cap = 50) {
 	const asked: string[] = []
-	;(fake.client as { listOffers: unknown }).listOffers = async (q: Record<string, unknown>) => {
-		asked.push([q.type, q.coin, q.status, q.page].filter(Boolean).join('/'))
-		const all = rows.filter((o) => (!q.type || o.type === q.type) && (!q.coin || o.coin === q.coin) && (!q.offer_kind || o.offer_kind === q.offer_kind) && (q.status ? o.status === q.status : o.status !== 'cancelled'))
-		return { current_page: Number(q.page ?? 1), per_page: 50, total: all.length, data: Number(q.page ?? 1) > 1 ? [] : all.slice(0, 50) }
+	;(fake.client as { listOffers: unknown }).listOffers = async (q: Record<string, any>) => {
+		asked.push([q.status, q.date_from, q.date_to, q.type, q.orderType].filter(Boolean).join('/'))
+		const day = (o: Record<string, any>) => String(o.updated_at).slice(0, 10)
+		const all = rows
+			.filter((o) => (!q.type || o.type === q.type) && (!q.offer_kind || o.offer_kind === q.offer_kind) && (q.status ? o.status === q.status : o.status !== 'cancelled') && (!q.date_from || day(o) >= q.date_from) && (!q.date_to || day(o) <= q.date_to))
+			.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+		if (q.orderType === 'asc') all.reverse()
+		return { current_page: 1, per_page: cap, total: all.length, data: all.slice(0, cap) }
 	}
 	return asked
 }
 const me = { uuid: 'me', username: 'yo' }
 const other = { uuid: 's1', username: 'otro' }
-const many = (n: number, type: string, coin = 'BANK_CUP') =>
-	Array.from({ length: n }, (_, i) => ({ uuid: `${type}-${coin}-${i}`, type, coin, offer_kind: 'fixed', amount: '10', receive: '11000', status: 'completed', updated_at: '2026-12-01T10:00:00Z', User: other, Peer: me }))
+// n operaciones hacia atrás desde el 20 dic, tantas por día
+const many = (n: number, type = 'sell', perDay = 7) =>
+	Array.from({ length: n }, (_, i) => ({ uuid: `${type}-${i}`, type, coin: 'BANK_CUP', offer_kind: 'fixed', amount: '10', receive: '11000', status: 'completed', updated_at: new Date(Date.UTC(2026, 11, 20, 20) - Math.floor(i / perDay) * 86_400_000 - (i % perDay) * 60_000).toISOString(), User: other, Peer: me }))
+const range = (uuid: string, Orders: unknown[], status = 'completed') => ({ uuid, type: 'sell', coin: 'ETECSA', offer_kind: 'flexible', amount: '50', receive: '12500', status, updated_at: '2026-12-01T10:00:00Z', User: me, Orders })
+const order = (uuid: string, status = 'completed') => ({ uuid, status, amount: '10', receive: '2500', created_at: '2026-12-01T10:00:00Z', Taker: other })
+// Como el terminal: trozo a trozo, y las partes de las por rango aparte
 async function walk(get: (p: string) => Promise<{ body: Record<string, any> }>) {
-	const ids = new Set<string>()
-	let page: number | null = 1
+	const rows = new Map<string, unknown>()
+	let next: string | null = ''
+	let short = false
 	let n = 0
-	while (page && n++ < 60) {
-		const { body } = await get(`/history?page=${page}`)
-		for (const r of body.done) ids.add(r.id)
-		page = body.more ? body.next : null
+	while (next !== null && n++ < 200) {
+		const { body }: { body: Record<string, any> } = await get(`/history?cursor=${next}`)
+		for (const r of body.done) rows.set(r.id, r)
+		if (body.short) short = true
+		for (let i = 0; i < body.later.length; i += 3) {
+			const parts = (await get(`/history/parts?offers=${body.later.slice(i, i + 3).map((o: { uuid: string }) => o.uuid).join(',')}`)).body.offers
+			for (const o of parts) for (const r of o.done) rows.set(r.id, r)
+		}
+		next = body.next
 	}
-	assert.ok(n < 60)
-	return ids
+	assert.ok(n < 200)
+	return { rows: [...rows.values()], size: rows.size, short }
 }
 
-test('estadísticas y completadas: con más de 50, las que QvaPay no entrega se piden aparte (57 son 57)', async () => {
-	const { fake, get } = await setup()
-	const asked = capped(fake, [...many(40, 'sell'), ...many(17, 'buy')])
-	const { body } = await get('/stats')
-	assert.deepEqual([body.stats.completed, body.partial, body.done.length], [57, false, 57])
-	assert.deepEqual(asked, ['1', '2', 'buy/1', 'sell/1', 'cancelled/1'])
-	assert.equal((await walk(get)).size, 57)
+test('completadas: con cientos de operaciones salen todas, hacia atrás por fechas', async () => {
+	for (const [n, cap] of [[57, 50], [640, 50], [640, 100], [1000, 100]]) {
+		const { fake, get, post } = await setup()
+		const asked = capped(fake, many(n), cap)
+		const got = await walk(get)
+		assert.deepEqual([got.size, got.short], [n, false], `${n} de ${cap} en ${cap}`)
+		assert.ok(asked.length < (n / cap) * 1.4 + 3, `${asked.length} consultas`)
+		assert.equal((await post('/stats', { rows: got.rows, cancelled: 3 })).body.stats.completed, n)
+	}
 })
 
-test('estadísticas y completadas: si tampoco caben por lado, por mercado; y si aún faltan, se dice', async () => {
-	const { fake, get } = await setup()
-	capped(fake, [...many(45, 'sell'), ...many(30, 'sell', 'ETECSA'), ...many(20, 'buy')])
-	const { body } = await get('/stats')
-	assert.equal(body.stats.completed, 95)
-	assert.equal((await walk(get)).size, 95)
-	const b = await setup()
-	capped(b.fake, [...many(70, 'sell'), ...many(5, 'buy')])
-	const big = (await b.get('/stats')).body
-	assert.deepEqual([big.stats.completed, big.partial], [55, true])
+test('completadas: un día con más de las que caben se lee por lados y por los dos extremos; si aún faltan, se dice', async () => {
+	const busy = await setup()
+	capped(busy.fake, [...many(90, 'sell', 90), ...many(80, 'buy', 40)])
+	const got = await walk(busy.get)
+	assert.deepEqual([got.size, got.short], [170, false])
+	const over = await setup()
+	// 130 el mismo día y del mismo lado: solo se llega a 100. Las de los días de antes salen igual
+	capped(over.fake, [...many(130, 'sell', 130), ...many(80, 'buy', 40).map((o) => ({ ...o, updated_at: o.updated_at.replace('2026-12', '2026-10') }))])
+	const cut = await walk(over.get)
+	assert.deepEqual([cut.size, cut.short], [180, true])
 })
 
-test('estadísticas: cada parte completada de tu oferta por rango cuenta, también si la cerraste a medias', async () => {
+test('completadas: si QvaPay no hace caso de las fechas, se para y se dice que faltan', async () => {
 	const { fake, get } = await setup()
-	const order = (uuid: string, status = 'completed') => ({ uuid, status, amount: '10', receive: '2500', created_at: '2026-12-01T10:00:00Z', Taker: other })
-	const range = (uuid: string, status: string, Orders: unknown[]) => ({ uuid, type: 'sell', coin: 'ETECSA', offer_kind: 'flexible', amount: '50', receive: '12500', status, updated_at: '2026-12-01T10:00:00Z', User: me, Orders })
-	const rows = [range('r1', 'completed', [order('a'), order('b'), order('c')]), range('r2', 'cancelled', [order('d'), order('e', 'cancelled')])]
+	capped(fake, many(300))
+	const c = fake.client as unknown as { listOffers(q: Record<string, unknown>): Promise<unknown> }
+	const real = c.listOffers
+	c.listOffers = ({ date_to, date_from, ...q }) => real(q)
+	const got = await walk(get)
+	assert.deepEqual([got.size, got.short], [50, true])
+})
+
+test('completadas: cada parte de tu oferta por rango cuenta, también si la cerraste a medias, y se abre una sola vez', async () => {
+	const { fake, get, post } = await setup()
+	const rows = [range('r1', [order('a'), order('b'), order('c')]), range('r2', [order('d'), order('e', 'cancelled')], 'cancelled')]
 	for (const r of rows) (fake.offers as Record<string, unknown>)[r.uuid] = r
 	capped(fake, rows)
-	const { body } = await get('/stats')
-	assert.deepEqual([body.stats.completed, body.stats.asOwner, body.stats.usdSold], [4, 4, 40])
-	assert.equal((await walk(get)).size, 4)
-})
-
-test('estadísticas: primero con una sola lectura y sin abrir ninguna oferta; luego enteras, sin repetir lo ya leído', async () => {
-	const { fake, get } = await setup()
-	const order = (uuid: string) => ({ uuid, status: 'completed', amount: '10', receive: '2500', created_at: '2026-12-01T10:00:00Z', Taker: other })
-	const range = (uuid: string, Orders: unknown[]) => ({ uuid, type: 'sell', coin: 'ETECSA', offer_kind: 'flexible', amount: '50', receive: '12500', status: 'completed', updated_at: '2026-12-01T10:00:00Z', User: me, Orders })
-	const rows = [range('r1', [order('a'), order('b')]), range('r2', [order('c'), order('d')])]
-	for (const r of rows) (fake.offers as Record<string, unknown>)[r.uuid] = r
-	const asked = capped(fake, [...rows, ...many(3, 'buy')])
 	const opened: string[] = []
 	const c = fake.client as unknown as { getOffer(u: string): Promise<unknown> }
 	const real = c.getOffer
 	c.getOffer = async (u) => (opened.push(u), real(u))
-	const quick = (await get('/stats?quick=1')).body
-	assert.deepEqual([quick.stats.completed, quick.more, asked.length, opened.length], [5, true, 1, 0])
-	const full = (await get('/stats')).body
-	assert.deepEqual([full.stats.completed, full.more, opened.length], [7, false, 2])
-	// Volver a la pestaña, o leer «Completadas»: nada se abre otra vez
-	const n = asked.length
-	assert.equal((await get('/stats?quick=1')).body.stats.completed, 7)
-	assert.equal(asked.length, n)
-	assert.equal((await walk(get)).size, 7)
-	assert.equal(opened.length, 2)
+	const got = await walk(get)
+	const { stats } = (await post('/stats', { rows: got.rows, cancelled: 1 })).body
+	assert.deepEqual([stats.completed, stats.asOwner, stats.usdSold, stats.cancelled], [4, 4, 40, 1])
+	assert.equal((await walk(get)).size, 4)
+	assert.deepEqual(opened, ['r1', 'r2'])
+	// Una que cambió desde entonces se vuelve a leer
+	rows[0].updated_at = '2026-12-02T10:00:00Z'
+	rows[0].Orders.push(order('f'))
+	assert.equal((await walk(get)).size, 5)
+	assert.deepEqual(opened, ['r1', 'r2', 'r1'])
 })
 
-test('estadísticas: si falla un trozo se enseña lo demás y se dice que falta', async () => {
+test('completadas por partes: las que siguen en curso no se dan por cerradas, y un detalle que falla se dice', async () => {
 	const { fake, get } = await setup()
-	capped(fake, [...many(40, 'sell'), ...many(17, 'buy')])
-	const c = fake.client as unknown as { listOffers(q: Record<string, unknown>): Promise<unknown> }
-	const real = c.listOffers
-	c.listOffers = async (q) => {
-		if (q.type === 'buy') throw new QvaPayError(429, 'espera')
-		return real(q)
-	}
-	const { status, body } = await get('/stats')
-	assert.deepEqual([status, body.partial, body.stats.completed >= 50], [200, true, true])
-})
-
-test('completadas por partes: la página llega sin abrir las de rango, y sus partes se piden aparte de pocas en pocas', async () => {
-	const { fake, get } = await setup()
-	const order = (uuid: string, status = 'completed') => ({ uuid, status, amount: '10', receive: '2500', created_at: '2026-12-01T10:00:00Z', Taker: other })
-	const range = (uuid: string, Orders: unknown[]) => ({ uuid, type: 'sell', coin: 'ETECSA', offer_kind: 'flexible', amount: '50', receive: '12500', status: 'completed', updated_at: '2026-12-01T10:00:00Z', User: me, Orders })
 	const rows = [range('r1', [order('a'), order('b')]), range('r2', [order('c'), order('d', 'paid')])]
 	for (const r of rows) (fake.offers as Record<string, unknown>)[r.uuid] = r
-	capped(fake, [...rows, ...many(3, 'buy')])
-	const { body } = await get('/history?page=1&lazy=1')
-	assert.deepEqual([body.done.length, body.later.map((o: { uuid: string }) => o.uuid)], [3, ['r1', 'r2']])
-	assert.equal(body.offers.find((o: { uuid: string }) => o.uuid === 'r1').final, false)
-	const parts = (await get('/history/parts?offers=r1,r2,,no/vale')).body.offers
-	assert.deepEqual(parts.map((o: { uuid: string; final: boolean; done: unknown[] }) => [o.uuid, o.final, o.done.length]), [['r1', true, 2], ['r2', false, 1]])
-	// La cerrada ya está leída; la que sigue en curso se vuelve a pedir
-	const again = (await get('/history?page=1&lazy=1')).body
-	assert.deepEqual([again.done.length, again.later.map((o: { uuid: string }) => o.uuid)], [5, ['r2']])
-})
-
-test('estadísticas y completadas a la vez: cada oferta por rango se abre una sola vez', async () => {
-	const { fake, get } = await setup()
-	const range = (i: number) => ({ uuid: `r${i}`, type: 'sell', coin: 'ETECSA', offer_kind: 'flexible', amount: '50', receive: '12500', status: 'completed', updated_at: '2026-12-01T10:00:00Z', User: me, Orders: [{ uuid: 'o', status: 'completed', amount: '10', receive: '2500', created_at: '2026-12-01T10:00:00Z', Taker: other }] })
-	const rows = Array.from({ length: 8 }, (_, i) => range(i))
-	for (const r of rows) (fake.offers as Record<string, unknown>)[r.uuid] = r
-	capped(fake, rows)
-	const opened: string[] = []
 	const c = fake.client as unknown as { getOffer(u: string): Promise<unknown> }
 	const real = c.getOffer
-	c.getOffer = async (u) => (opened.push(u), await new Promise((r) => setTimeout(r, 2)), real(u))
-	const [s, h] = await Promise.all([get('/stats'), get('/history?page=1')])
-	assert.deepEqual([s.body.stats.completed, h.body.done.length, opened.length], [8, 8, 8])
-	// Por partes, lo mismo; y una que cambió desde entonces se vuelve a leer
-	rows[0].updated_at = '2026-12-02T10:00:00Z'
-	rows[0].Orders.push({ ...rows[0].Orders[0], uuid: 'o2' })
-	const later = (await get('/history?page=1&lazy=1')).body.later
-	assert.deepEqual(later.map((o: { uuid: string }) => o.uuid), ['r0'])
-	assert.equal((await get('/history/parts?offers=r0,r1')).body.offers[0].done.length, 2)
-	assert.equal(opened.length, 9)
+	c.getOffer = async (u) => {
+		if (u === 'r9') throw new QvaPayError(429, 'espera')
+		return real(u)
+	}
+	const parts = (await get('/history/parts?offers=r1,r2,r9,no/vale')).body.offers
+	assert.deepEqual(parts.map((o: { uuid: string; ok: boolean; final: boolean; done: unknown[] }) => [o.uuid, o.ok, o.final, o.done.length]), [['r1', true, true, 2], ['r2', true, false, 1], ['r9', false, false, 0]])
 })

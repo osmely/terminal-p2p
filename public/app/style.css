@@ -1542,6 +1542,11 @@ body.stk-on .ticker-stats, body.stk-on .intent, body.stk-on .pulse { display: no
 /* Completadas: el historial entero, el resumen de cada mes y el CSV */
 .hist-status { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .hist-status.bad { color: var(--ask); }
+.hm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hm-head .icon-btn { width: 26px; height: 26px; margin: -6px 0; border: 0; background: none; color: var(--muted); }
+.hm-head .busy svg { animation: hm-spin 1s linear infinite; }
+@keyframes hm-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hm-head .busy svg { animation: none; } }
 .hm-title { font-weight: 600; font-size: 13.5px; }
 .hm-title::first-letter { text-transform: uppercase; }
 .hist-more { display: block; width: 100%; padding: 11px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--accent); font: 600 13px var(--sans); cursor: pointer; }
