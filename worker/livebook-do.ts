@@ -306,7 +306,7 @@ export class LiveBook {
 		if (e) {
 			if (ch?.act) {
 				const o = this.book.offers.get(ch.act.uuid)
-				this.radar?.onAct(ch.act.kind, ch.act.uuid, o && { ...o, reopens: this.book.reopens.get(o.uuid)?.n ?? 0 }, rx)
+				this.radar?.onAct(ch.act.kind, ch.act.uuid, o && { ...o, reopens: this.book.reopens.get(o.uuid)?.n ?? 0 }, rx, ch.act.usd)
 			} else if (ch?.placed) {
 				const o = this.book.offers.get(e.data.uuid)
 				if (o) this.radar?.onAct('placed', o.uuid, { ...o, reopens: this.book.reopens.get(o.uuid)?.n ?? 0 }, rx)
