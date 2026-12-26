@@ -534,7 +534,12 @@ function renderTrades() {
 // Se lee una vez entero, de lo más nuevo a lo más viejo (con calma, para no gastar el límite de QvaPay), y se guarda en
 // este navegador. Después, al abrir la pestaña, solo se lee lo nuevo: se para al llegar a ofertas ya cerradas y conocidas
 const HIST_KEY = 'p2pHistory'
+// Entre páginas: las primeras, casi seguidas (caben en el cupo de QvaPay de 25 por minuto, junto a la lectura de cada 5 s)
+const HIST_BURST = 8
+const HIST_BURST_MS = 200
 const HIST_PAUSE_MS = 2500
+// Ya se leyeron todas las páginas
+const HIST_END = 'fin'
 const HIST_SHOW = 50
 // at: hasta qué día va leyendo · later: ofertas por rango con partes por leer · complete: ya se leyó entero alguna vez ·
 // short: QvaPay no dejó leer algo
@@ -554,6 +559,8 @@ const histCache = () => {
 const histNewest = (a, b) => String(b.at ?? '').localeCompare(String(a.at ?? ''))
 // El día por el que va («a:2026-11-22»)
 const histDay = (cursor) => /\d{4}-\d\d-\d\d/.exec(cursor)?.[0] ?? null
+// Primero las páginas, que van rápido: salen todos los meses. Después, las partes de tus ofertas por rango (QvaPay solo las
+// da abriéndolas una a una), de la más nueva a la más vieja: cada mes queda entero en cuanto se leen las suyas
 // all: el icono de recargar, que lo vuelve a leer todo (con lo que había a la vista)
 async function readHistory({ all = false } = {}) {
 	if (!bk.acct.connected || hist.loading) return
@@ -565,56 +572,31 @@ async function readHistory({ all = false } = {}) {
 	const byId = new Map(cache.rows.map((r) => [r.id, r]))
 	const finals = new Set(cache.finals)
 	const cancelled = new Set(cache.cancelled)
-	// Ofertas por rango cuyo detalle falló: se prueban otra vez al volver a leer
-	const missed = new Map(cache.missed.map((o) => [o.uuid, o]))
-	let short = cache.short
-	Object.assign(hist, { user, rows: cache.rows, loading: true, error: null, at: null, later: [], cancelled: cancelled.size, complete: cache.complete, short: short || missed.size > 0 })
-	if (cache.complete && !missed.size && Math.abs(Date.now() - (cache.read ?? 0)) < HIST_FRESH_MS) {
-		hist.loading = false
-		renderTrades()
-		return paintHistMonths()
-	}
-	// Al actualizar, las nuevas no se dan por conocidas hasta terminar: si se corta a medias, la próxima vez no para antes
-	// de llegar a donde se quedó
+	// Ofertas por rango por abrir. Se guardan: si se corta a medias, la próxima vez se sigue por ellas
+	const pending = new Map(cache.missed.map((o) => [o.uuid, o]))
+	// Al actualizar, las nuevas no se dan por conocidas hasta terminar las páginas: si se corta a medias, la próxima vez no
+	// para antes de llegar a donde se quedó
 	const fresh = []
-	const save = (complete, next, read = cache.read) => {
+	let { complete, short, next, read } = cache
+	const save = () => {
 		hist.rows = [...byId.values()].sort(histNewest)
-		Object.assign(hist, { complete, cancelled: cancelled.size, short: short || missed.size > 0 })
-		store.setMine(HIST_KEY, { v: 3, rows: hist.rows, finals: [...finals], missed: [...missed.values()], cancelled: [...cancelled], complete, short, next, read })
+		Object.assign(hist, { complete, cancelled: cancelled.size, short, later: [...pending.values()].sort(histNewest) })
+		store.setMine(HIST_KEY, { v: 3, rows: hist.rows, finals: [...finals], missed: hist.later, cancelled: [...cancelled], complete, short, next, read })
+		renderTrades()
 		paintHistMonths()
 	}
-	const done = (uuid) => (cache.complete ? fresh.push(uuid) : finals.add(uuid))
-	// Las partes de tus ofertas por rango van aparte, de la más nueva a la más vieja: cada mes se ve en cuanto está
-	const readParts = async (list, next) => {
-		hist.later = [...list].sort(histNewest)
-		while (hist.later.length) {
-			renderTrades()
-			paintHistMonths()
-			const now = hist.later.slice(0, HIST_PARTS)
-			const p = await api(`/history/parts?offers=${now.map((o) => o.uuid).join(',')}`)
-			if (!mine()) return false
-			for (const o of p.offers) {
-				if (!o.ok) {
-					missed.set(o.uuid, now.find((x) => x.uuid === o.uuid))
-					continue
-				}
-				missed.delete(o.uuid)
-				for (const row of o.done) byId.set(row.id, row)
-				if (o.final) done(o.uuid)
-			}
-			hist.later = hist.later.slice(HIST_PARTS)
-			save(cache.complete, next)
-		}
-		return true
+	Object.assign(hist, { user, loading: true, error: null, at: null })
+	if (complete && !pending.size && Math.abs(Date.now() - (read ?? 0)) < HIST_FRESH_MS) {
+		hist.loading = false
+		return save()
 	}
-	// Sin el historial entero, se sigue donde se quedó; con él, se empieza por lo más nuevo
-	let next = cache.complete ? '' : cache.next
+	// Sin el historial entero, se sigue donde se quedó («fin»: ya solo faltaban ofertas por abrir); con él, por lo más nuevo
+	const update = complete
+	if (update) next = ''
+	const paged = next !== HIST_END
 	try {
-		if (missed.size && !(await readParts([...missed.values()], next))) return
-		for (;;) {
-			hist.at = histDay(next)
-			renderTrades()
-			paintHistMonths()
+		save()
+		for (let n = 1; next !== HIST_END; n++) {
 			const r = await api(`/history?cursor=${next}`)
 			// Se cambió de cuenta mientras leía: lo leído no es de la de ahora
 			if (!mine()) return
@@ -623,27 +605,43 @@ async function readHistory({ all = false } = {}) {
 			if (r.short) short = true
 			// Las cerradas que ya se leyeron otro día no se piden más
 			const shut = new Set(r.later.filter((o) => o.closed).map((o) => o.uuid))
-			const known = r.offers.every((o) => missed.has(o.uuid) || ((o.final || shut.has(o.uuid)) && finals.has(o.uuid)))
-			for (const o of r.offers) if (o.final && !finals.has(o.uuid)) done(o.uuid)
-			save(cache.complete, next)
-			if (!(await readParts(r.later.filter((o) => !missed.has(o.uuid) && !(o.closed && finals.has(o.uuid))), next))) return
-			// Al actualizar, en lo ya conocido se para; queda mirar las por rango que cerraste a medias, que van aparte
-			const to = !(cache.complete && known) ? r.next : next.startsWith('c') ? null : 'c'
-			if (to === null) break
-			next = to
+			const known = r.offers.every((o) => finals.has(o.uuid) && (o.final || shut.has(o.uuid)))
+			for (const o of r.later) if (!(o.closed && finals.has(o.uuid))) pending.set(o.uuid, o)
+			for (const o of r.offers) if (o.final && !finals.has(o.uuid)) update ? fresh.push(o.uuid) : finals.add(o.uuid)
+			next = r.next === null || (update && known) ? HIST_END : r.next
 			hist.at = histDay(next)
-			save(cache.complete, next)
-			renderTrades()
-			await new Promise((ok) => setTimeout(ok, HIST_PAUSE_MS))
+			save()
+			if (next !== HIST_END) await new Promise((ok) => setTimeout(ok, n < HIST_BURST ? HIST_BURST_MS : HIST_PAUSE_MS))
 			if (!mine()) return
 		}
 		for (const u of fresh) finals.add(u)
-		save(true, '', Date.now())
+		hist.at = null
+		save()
+		const todo = [...hist.later]
+		while (todo.length) {
+			const now = todo.splice(0, HIST_PARTS)
+			const p = await api(`/history/parts?offers=${now.map((o) => o.uuid).join(',')}`)
+			if (!mine()) return
+			for (const o of p.offers) {
+				// Falló: se queda pendiente para la próxima
+				if (!o.ok) continue
+				pending.delete(o.uuid)
+				for (const row of o.done) byId.set(row.id, row)
+				if (o.final) finals.add(o.uuid)
+			}
+			save()
+		}
+		complete = true
+		next = ''
+		// Si esta vez no hubo que leer páginas, puede haber algo más nuevo: al volver a abrir se mira
+		if (paged) read = Date.now()
+		save()
 	} catch (e) {
 		if (mine()) hist.error = e.message
 	} finally {
 		if (hist.run === run) {
-			Object.assign(hist, { loading: false, later: [], at: null })
+			// Alguna no se pudo abrir: se prueba otra vez al volver
+			Object.assign(hist, { loading: false, later: [], at: null, short: short || pending.size > 0 })
 			renderTrades()
 			paintHistMonths()
 		}
@@ -694,7 +692,7 @@ const paintHistMonths = () => {
 const histStatus = () => {
 	if (!hist.loading) return hist.error ? `<p class="hist-status bad">${esc(hist.error)} · <button class="link" data-hist-retry>${tl('broker.histRetry')}</button></p>` : ''
 	const month = (at) => esc(histMonthName(histMonth(at)))
-	const text = hist.later[0]?.at ? tl('broker.histMonth', { month: month(hist.later[0].at) }) : hist.at ? tl('broker.histReading', { month: month(`${hist.at}T12:00:00Z`) }) : tl('broker.histStart')
+	const text = hist.at ? tl('broker.histReading', { month: month(`${hist.at}T12:00:00Z`) }) : hist.later[0]?.at ? tl('broker.histMonth', { month: month(hist.later[0].at) }) : tl('broker.histStart')
 	return `<p class="hist-status">${text}</p>`
 }
 
@@ -740,7 +738,7 @@ function histMonthsHtml() {
 			const net = mo.buy - mo.sell
 			const name = histMonthName(m)
 			const [y, mo2] = m.split('-').map(Number)
-			const short = new Date(Date.UTC(y, mo2 - 1, 15)).toLocaleDateString(TPI18N.locale, { month: 'short', year: '2-digit', timeZone: 'UTC' }).replace('.', '')
+			const short = new Date(Date.UTC(y, mo2 - 1, 15)).toLocaleDateString(TPI18N.locale, { month: 'short', year: 'numeric', timeZone: 'UTC' }).replace('.', '').replace(/ de /g, ' ')
 			if (!mo.n) return `<tr class="wait"><td class="hm-title">${esc(short)}</td><td class="r muted" colspan="5">${tl('broker.histWait')}</td></tr>`
 			return `<tr class="${m === now ? 'now' : ''}${wait.has(m) ? ' wait' : ''}"><td class="hm-title">${esc(short)}</td><td class="r num">${mo.n}${wait.has(m) ? '…' : ''}</td><td class="r num bid">${fmtM(mo.buy)}</td><td class="r num ask">${fmtM(mo.sell)}</td><td class="r num">${net >= 0 ? '+' : '−'}${fmtM(Math.abs(net))}</td>
 				<td class="r"><button type="button" class="icon-btn small dl-btn" data-dl="${m}" title="${tl('broker.dlMonth', { month: esc(name) })}" aria-label="${tl('broker.dlMonth', { month: esc(name) })}"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></td></tr>`

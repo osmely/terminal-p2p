@@ -444,9 +444,7 @@ test('historial: las completadas de una página, con las partes de tus ofertas p
 	// Ya leída, sale con las demás
 	const again = (await get('/history')).body
 	assert.deepEqual([again.done.length, again.later.length], [2, 0])
-	// Solo falta mirar las de rango cerradas a medias
-	assert.equal(body.next, 'c')
-	assert.equal((await get('/history?cursor=c')).body.next, null)
+	assert.equal(body.next, null)
 })
 
 test('mis operaciones: la por rango tuya tomada entera (QvaPay la da por «completed») sigue mostrando su operación en curso', async () => {
@@ -551,9 +549,9 @@ test('completadas: si QvaPay no hace caso de las fechas, se para y se dice que f
 	assert.deepEqual([got.size, got.short], [50, true])
 })
 
-test('completadas: cada parte de tu oferta por rango cuenta, también si la cerraste a medias, y se abre una sola vez', async () => {
+test('completadas: cada parte de tu oferta por rango cuenta, y se abre una sola vez; las canceladas y las que nadie tomó no se abren', async () => {
 	const { fake, get, post } = await setup()
-	const rows = [range('r1', [order('a'), order('b'), order('c')]), range('r2', [order('d'), order('e', 'cancelled')], 'cancelled')]
+	const rows = [range('r1', [order('a'), order('b'), order('c')]), range('r2', [order('d'), order('e', 'cancelled')]), range('r3', [], 'cancelled'), { ...range('r4', [], 'open'), available_amount: '50' }]
 	for (const r of rows) (fake.offers as Record<string, unknown>)[r.uuid] = r
 	capped(fake, rows)
 	const opened: string[] = []

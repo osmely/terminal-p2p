@@ -413,7 +413,8 @@ export class Broker {
 		const cur = parseCursor(url.searchParams.get('cursor'))
 		const list = await acc.client.listOffers({ my: true, take: HISTORY_TAKE, sortByStatus: false, ...cursorQuery(cur) })
 		const flex = list.data.filter((o) => o.offer_kind === 'flexible' && o.User?.uuid === acc.me.uuid)
-		const parts = flex.map((o) => this.flexCached(o))
+		// Abierta y sin que nadie haya tomado nada: no hay partes que leer
+		const parts = flex.map((o) => (o.status === 'open' && num(o.available_amount) >= num(o.amount) - 1e-9 ? [] : this.flexCached(o)))
 		const flexIds = new Set(flex.map((o) => o.uuid))
 		const trades = [...toTrades(list.data, acc.me.uuid, true).trades.filter((t) => !(t.role === 'owner' && flexIds.has(t.offerUuid))), ...parts.flatMap((p) => p ?? [])]
 		const later = flex.filter((_, i) => parts[i] === null).map((o) => ({ uuid: o.uuid, at: o.updated_at ?? o.created_at ?? null, closed: FINAL.has(o.status) }))
@@ -1286,25 +1287,26 @@ const historyRow = (t: Trade): HistoryRow => ({ id: t.id, offer: t.offerUuid, or
 // El historial se lee hacia atrás por fechas: QvaPay entrega como mucho 50 o 100 por consulta, y alguna vez la página 2 llegó
 // vacía (24 dic 2026), pero deja pedir «hasta tal día». Cada trozo empieza en el día más viejo del anterior (ese día se
 // repite: pudo quedar a medias). El cursor: «a:día» todas · «d:día:lado:orden» un día que no cabe entero, por lados y por
-// los dos extremos · «c:día» tus ofertas por rango cerradas a medias, que sin pedirlas aparte no vienen
+// los dos extremos. Las canceladas no vienen ni hacen falta: una por rango con algo ya liberado queda «completed», así que
+// en una cancelada nunca se completó nada
 const HISTORY_TAKE = 100
 // Detalles que se piden de una vez (el cupo de QvaPay es de 3 cada 5 s)
 const PARTS_AT_ONCE = 3
 interface Cursor {
-	kind: 'a' | 'd' | 'c'
+	kind: 'a' | 'd'
 	day?: string
 	type: OfferType
 	order: 'desc' | 'asc'
 }
 function parseCursor(v: string | null): Cursor {
-	const m = /^([adc])(?::(\d{4}-\d\d-\d\d)(?::(buy|sell):(desc|asc))?)?$/.exec(v ?? '')
+	const m = /^([ad])(?::(\d{4}-\d\d-\d\d)(?::(buy|sell):(desc|asc))?)?$/.exec(v ?? '')
 	const kind = (m?.[1] ?? 'a') as Cursor['kind']
 	if (kind === 'd' && !m?.[4]) return { kind: 'a', day: m?.[2], type: 'buy', order: 'desc' }
 	return { kind, day: m?.[2], type: (m?.[3] ?? 'buy') as OfferType, order: (m?.[4] ?? 'desc') as Cursor['order'] }
 }
 function cursorQuery(c: Cursor): ListParams {
 	if (c.kind === 'd') return { date_from: c.day, date_to: c.day, type: c.type, orderType: c.order }
-	return { ...(c.day ? { date_to: c.day } : {}), ...(c.kind === 'c' ? { status: 'cancelled' as const, offer_kind: 'flexible' as const } : {}) }
+	return c.day ? { date_to: c.day } : {}
 }
 const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
 // El trozo que sigue (null: ya está todo). short: hay operaciones que no se pudieron leer
@@ -1314,14 +1316,13 @@ function nextCursor(c: Cursor, days: string[], total: number): { next: string | 
 		if (more && c.order === 'desc') return { next: `d:${c.day}:${c.type}:asc`, short: false }
 		return { next: c.type === 'buy' ? `d:${c.day}:sell:desc` : `a:${dayBefore(c.day!)}`, short: more && days.length * 2 < total }
 	}
-	const end = c.kind === 'a' ? 'c' : null
-	if (!more) return { next: end, short: false }
+	if (!more) return { next: null, short: false }
 	const known = days.filter(Boolean).sort()
 	// Sin fechas, o más nuevas de lo pedido (no hizo caso del filtro): por aquí no se puede seguir
-	if (!known.length || (c.day && known.at(-1)! > c.day)) return { next: end, short: true }
-	if (!c.day || known[0] < c.day) return { next: `${c.kind}:${known[0]}`, short: false }
+	if (!known.length || (c.day && known.at(-1)! > c.day)) return { next: null, short: true }
+	if (!c.day || known[0] < c.day) return { next: `a:${known[0]}`, short: false }
 	// Todo el trozo es del mismo día y aún quedan
-	return c.kind === 'a' ? { next: `d:${c.day}:buy:desc`, short: false } : { next: `c:${dayBefore(c.day)}`, short: true }
+	return { next: `d:${c.day}:buy:desc`, short: false }
 }
 
 // El radar compra sin la lectura previa si vio la oferta hace como mucho FAST_MS
