@@ -194,6 +194,7 @@ export const RADAR_MARKETS: Record<string, { name: string; unit: string }> = {
 	PAYPAL: { name: 'PayPal', unit: 'USD' },
 	PIX: { name: 'Pix', unit: 'BRL' },
 	EURCASH: { name: 'EUR Efectivo', unit: 'EUR' },
+	BIZUM: { name: 'Bizum', unit: 'EUR' },
 }
 
 export interface RadarHit {

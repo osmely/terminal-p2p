@@ -30,6 +30,8 @@ const BASE_COINS = [
 	// Pagos en reales de Brasil
 	{ tick: 'PIX', name: 'Pix', unit: 'BRL', logo: 'pix' },
 	{ tick: 'EURCASH', name: 'EUR Efectivo', unit: 'EUR', logo: 'eur' },
+	// Pagos en euros entre móviles de bancos de España; QvaPay lo abrió el 2026-12-27
+	{ tick: 'BIZUM', name: 'Bizum', unit: 'EUR', logo: 'bizum' },
 ] as const
 
 // Mercados que solo salen en staging, para ver cómo se mueven antes de añadirlos de verdad. Staging se reconoce por
