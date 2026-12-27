@@ -111,7 +111,7 @@
 	'site.planTag': '{@trial} días gratis para probarlo',
 	'site.proTitle': '★ Modo Pro',
 	'site.days30': '30 días',
-	'site.priceAlt': 'o 7 días por {@week} · 90 días por {@quarter}',
+	'site.priceAlt': 'o 1 día por {@day} · 7 días por {@week} · 90 días por {@quarter}',
 	'site.pro1': 'Todo lo gratis',
 	'site.pro2': '<b>Orden inteligente:</b> toma y publica a la vez, como en un exchange',
 	'site.pro3': '<b>Radar:</b> vigila el libro, avisa y, si quieres, toma al instante',

@@ -95,13 +95,15 @@ const daysText = (n) => tl('pro.days', { n })
 // (antes del fin) o para siempre (ya acabado). Y a quien usa mucho el terminal sin haber probado Pro, la invitación a
 // sus días gratis
 const NUDGE_MS = 3 * 86_400_000
+// Con el paquete de 1 día, solo en las últimas horas: nada más comprarlo sobra
+const nudgeMs = () => (pro.plan === 'day' ? 3 * 3_600_000 : NUDGE_MS)
 function renderProNudge() {
 	document.getElementById('proNudge')?.remove()
 	if (!pro.enabled) return
 	const today = new Date().toDateString()
 	let key, html
 	let buy = tl('pro.buyDays')
-	if (pro.active && pro.expiresAt - Date.now() <= NUDGE_MS) {
+	if (pro.active && pro.expiresAt - Date.now() <= nudgeMs()) {
 		key = `left:${pro.expiresAt}:${today}`
 		const n = daysLeft()
 		const what = tl(pro.plan === 'trial' ? 'pro.nudgeTrialLeft' : 'pro.nudgeLeft', { n, days: daysText(n) })

@@ -64,6 +64,7 @@ export interface ProEnv extends AlertEnv {
 }
 
 export const PLANS = {
+	day: { usd: 1, days: 1, name: '1 día' },
 	week: { usd: 1.99, days: 7, name: '7 días' },
 	month: { usd: 3.99, days: 30, name: '30 días' },
 	quarter: { usd: 9.99, days: 90, name: '90 días' },
@@ -75,8 +76,8 @@ const PAID_PLANS_SQL = Object.keys(PLANS).map((p) => `'${p}'`).join(', ')
 // Las compras no se devuelven, salvo error en el pago (pagada dos veces, paquete equivocado…): eso lo decides tú desde el
 // panel. Para «no me convence» están los días gratis
 export const NO_REFUNDS = 'Las compras no se reembolsan. Si tienes alguna dificultad, consúltanos en el grupo de Telegram: t.me/terminalp2p'
-// Al devolver, cada día usado se cobra a lo que vale un día comprando la semana (el día más caro): así un paquete
-// largo, usado unos días y devuelto, no sale más barato que la semana. Se guarda en cada compra al pedirla
+// Al devolver, cada día usado se cobra a lo que vale un día comprando la semana (no el paquete de 1 día, que castigaría
+// de más): así un paquete largo, usado unos días y devuelto, no sale más barato que la semana. Se guarda en cada compra al pedirla
 export const USED_DAY_USD = PLANS.week.usd / PLANS.week.days
 // Los días gratis: el terminal y la web los reciben de aquí (statusOf, data-trial en worker/index.ts)
 export const TRIAL_DAYS = 7

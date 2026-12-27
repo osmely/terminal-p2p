@@ -179,6 +179,20 @@ test('comprar: factura de QvaPay y quién pagó lo confirma QvaPay', async () =>
 	assert.deepEqual({ ...s.db.prepare('SELECT username, plan FROM pro_licenses').get() }, { username: 'ana', plan: 'month' })
 })
 
+test('el paquete de 1 día: factura de 1 USD y un día de Pro; se avisa al acabarse, no nada más comprarlo', async () => {
+	const { expiryReminders } = await import('../worker/userbot.ts')
+	const s = setup()
+	const { result } = await buy(s, P1, 'day')
+	assert.equal(s.q.invoices.get('inv-1')?.amount, 1)
+	assert.equal(result.expiresAt, T0 + 86_400_000)
+	s.db.exec("INSERT INTO pro_telegram (license, chat_id, linked_at) VALUES ('qp:ana', 77, 0)")
+	const env = { ...s.env, TELEGRAM_BOT_TOKEN: 'x' }
+	assert.equal(await expiryReminders(env, T0 + 3_600_000, s.q.fetcher), 0)
+	assert.equal(await expiryReminders(env, T0 + 25 * 3_600_000, s.q.fetcher), 1)
+	// Al día siguiente puede comprar otro
+	assert.equal((await s.post('/pro/checkout', { print: P1, plan: 'day', username: 'ana' })).status, 200)
+})
+
 test('el paquete de 7 días: factura de 1,99 USD y una semana de Pro', async () => {
 	const s = setup()
 	const { result } = await buy(s, P1, 'week')
@@ -1290,7 +1304,7 @@ test('devoluciones: una rechazada se puede devolver luego desde el panel, y apro
 test('los precios salen del servidor: el terminal los recibe con el estado de Pro', async () => {
 	const s = setup()
 	const st = (await s.post('/pro/status', { print: P1, username: 'ana' })).body
-	assert.deepEqual(st.plans.map((p: { id: string; usd: number; days: number }) => [p.id, p.usd, p.days]), [['week', 1.99, 7], ['month', 3.99, 30], ['quarter', 9.99, 90]])
+	assert.deepEqual(st.plans.map((p: { id: string; usd: number; days: number }) => [p.id, p.usd, p.days]), [['day', 1, 1], ['week', 1.99, 7], ['month', 3.99, 30], ['quarter', 9.99, 90]])
 	// El de 365 días ya no existe
 	const y = await s.post('/pro/checkout', { print: P1, plan: 'year', username: 'ana' })
 	assert.deepEqual([y.status, y.body.error], [400, 'Plan no válido'])

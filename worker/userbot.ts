@@ -109,7 +109,8 @@ export function tellDays(env: BotEnv, license: string, username: string, days: n
 
 // Cada día (a media mañana en Cuba): a quien le quedan 3 días o menos, y a quien se le acabaron ayer u hoy. Por
 // Telegram si lo conectó y por los avisos al móvil si los activó en algún navegador (la mayoría no conecta Telegram).
-// Uno por vencimiento y canal: si renueva, el siguiente vencimiento vuelve a avisar
+// Con el paquete de 1 día solo se avisa al
+// acabarse (antes sería nada más comprarlo). Uno por vencimiento y canal: si renueva, el siguiente vencimiento vuelve a avisar
 export async function expiryReminders(env: BotEnv & Partial<Pick<PushEnv, 'VAPID_PRIVATE_JWK'>>, now: number, fetcher: typeof fetch = fetch) {
 	const db = env.DB
 	await db.prepare('DELETE FROM pro_tg_links WHERE created_at < ?').bind(now - LINK_MS).run()
@@ -117,9 +118,9 @@ export async function expiryReminders(env: BotEnv & Partial<Pick<PushEnv, 'VAPID
 	const { results } = await db
 		.prepare(
 			`SELECT l.uuid, l.username, l.plan, l.expires_at, t.chat_id FROM pro_licenses l LEFT JOIN pro_telegram t ON t.license = l.uuid
-			WHERE l.merged_into IS NULL AND l.revoked = 0 AND l.expires_at > ? AND l.expires_at <= ?`,
+			WHERE l.merged_into IS NULL AND l.revoked = 0 AND l.expires_at > ? AND l.expires_at <= ? AND (l.plan != 'day' OR l.expires_at <= ?)`,
 		)
-		.bind(now - 2 * DAY_MS, now + 3 * DAY_MS)
+		.bind(now - 2 * DAY_MS, now + 3 * DAY_MS, now)
 		.all<{ uuid: string; username: string; plan: string; expires_at: number; chat_id: number | null }>()
 	const sent = (license: string, key: string) => db.prepare('SELECT 1 FROM pro_tg_sent WHERE license = ? AND key = ?').bind(license, key).first()
 	const mark = (license: string, key: string) => db.prepare('INSERT OR IGNORE INTO pro_tg_sent (license, key, at) VALUES (?, ?, ?)').bind(license, key, now).run()

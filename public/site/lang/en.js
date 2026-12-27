@@ -111,7 +111,7 @@
 	'site.planTag': '{@trial} free days to try it',
 	'site.proTitle': '★ Pro mode',
 	'site.days30': '30 days',
-	'site.priceAlt': 'or 7 days for {@week} · 90 days for {@quarter}',
+	'site.priceAlt': 'or 1 day for {@day} · 7 days for {@week} · 90 days for {@quarter}',
 	'site.pro1': 'Everything in Free',
 	'site.pro2': '<b>Smart order:</b> takes and posts at the same time, like on an exchange',
 	'site.pro3': '<b>Radar:</b> watches the book, alerts you and, if you want, takes instantly',
