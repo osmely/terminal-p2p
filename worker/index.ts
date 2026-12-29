@@ -12,6 +12,7 @@ import { actionsHtml, authorized, radarHtml, clientEvent, loadPublicStats, loadS
 import { GROWTH_CSS, GROWTH_JS, growthHtml, loadGrowth } from './growth.ts'
 import { collect, inCuba, isCoin, query, RANGES, withoutPro, type RatesData } from './rates.ts'
 import { RELAY_PREFIX, relay } from './relay.ts'
+import { ownPublic } from './ownrate.ts'
 import { clientIp, readWho, tokenPrint, whoCookie } from './session.ts'
 import { DONE_PRO_HOURS, isDoneHours, loadCompleted } from './completed.ts'
 import { shopCron, shopPages, shopUsdtWebhook, shopWebhook, type ShopWebEnv } from './shop-web.ts'
@@ -168,7 +169,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 			if (!env.METRICS_SALT) return
 			const e = await relayEvent(w, env.METRICS_SALT)
 			if (e) await saveEvent(env.DB, e)
-		})
+		}, (path, query, data) => ownPublic(env.DB, path, query, data, COINS.map((c) => c.tick)))
 		// El perfil que devuelve QvaPay dice de verdad quién es el dueño de ese token: queda firmado con su huella
 		if (req.method === 'GET' && url.pathname === `${RELAY_PREFIX}/user` && res.ok && env.PRO_KEY) {
 			const me = await res.clone().json().catch(() => null)

@@ -1,8 +1,9 @@
-// Histórico público de la tasa del P2P de QvaPay en D1.
-// Solo agregados que QvaPay publica sin cuenta: ningún dato de usuarios.
+// Histórico público de la tasa del P2P de QvaPay en D1: la nuestra (ownrate.ts) y, donde no la hay, la que publica
+// QvaPay. Solo agregados: ningún dato de usuarios.
 
 import { COINS } from '../src/terminal/market.ts'
 import type { Averages } from '../src/qvapay/types.ts'
+import { mergeRates, ownRates, type OwnRate } from './ownrate.ts'
 
 // Lo mínimo de D1 que se usa (compatible con D1Database; compila también en Node)
 interface D1Stmt {
@@ -62,11 +63,19 @@ export function rowsFrom(avg: Averages, t: number): RateRow[] {
 	return rows
 }
 
-// Lo llama el cron: una sola petición sin token a QvaPay
+// Lo llama el cron: una sola petición sin token a QvaPay y nuestras operaciones. Si falla una de las dos, vale la otra
 export async function collect(db: D1, now = Date.now()) {
-	const res = await fetch(UPSTREAM, { headers: { Accept: 'application/json' } })
-	if (!res.ok) throw new Error(`QvaPay respondió ${res.status}`)
-	const rows = rowsFrom((await res.json()) as Averages, slot(now))
+	const [qp, own] = await Promise.all([
+		fetch(UPSTREAM, { headers: { Accept: 'application/json' } }).then(
+			async (res) => {
+				if (!res.ok) throw new Error(`QvaPay respondió ${res.status}`)
+				return (await res.json()) as Averages
+			},
+		).catch((e: Error) => e),
+		ownRates(db, [...TICKS], now).catch((e: Error) => (console.error(`tasa propia: ${e.message}`), new Map<string, OwnRate>())),
+	])
+	if (qp instanceof Error && !own.size) throw qp
+	const rows = rowsFrom(mergeRates(qp instanceof Error ? {} : qp, own), slot(now))
 	if (!rows.length) return 0
 	const stmt = db.prepare(
 		'INSERT OR REPLACE INTO rates (coin, t, average, avg_buy, avg_sell, median, median_buy, median_sell, count, count_buy, count_sell, window_h) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

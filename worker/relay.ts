@@ -76,7 +76,7 @@ export interface WriteInfo {
 	upMs?: number
 }
 
-export async function relay(req: Request, url: URL, ctx?: WaitUntil, onWrite?: (w: WriteInfo) => Promise<void>): Promise<Response> {
+export async function relay(req: Request, url: URL, ctx?: WaitUntil, onWrite?: (w: WriteInfo) => Promise<void>, onPublic?: (path: string, query: URLSearchParams, data: unknown) => Promise<unknown>): Promise<Response> {
 	const inAt = Date.now()
 	const path = url.pathname.slice(RELAY_PREFIX.length)
 	if (!allowed(req.method, path)) return text(404, 'Ruta no permitida')
@@ -139,7 +139,13 @@ export async function relay(req: Request, url: URL, ctx?: WaitUntil, onWrite?: (
 		if (ctx) ctx.waitUntil(note)
 		else await note
 	}
-	const res = new Response(upstream.body, { status: upstream.status, headers: out })
+	// Las tasas públicas, con la nuestra encima (ownrate.ts). Si eso falla, lo que dijo QvaPay
+	let data: string | null = null
+	if (onPublic && upstream.ok && cacheable(req, path) && path !== '/coins') {
+		const raw = await upstream.text()
+		data = await onPublic(path, url.searchParams, JSON.parse(raw)).then((d) => JSON.stringify(d)).catch((e: Error) => (console.error(`tasa propia: ${e.message}`), raw))
+	}
+	const res = new Response(data ?? upstream.body, { status: upstream.status, headers: out })
 	if (shared && upstream.ok) {
 		const put = edgeCache().put(cacheKey, res.clone())
 		if (ctx) ctx.waitUntil(put)

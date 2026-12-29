@@ -10,6 +10,7 @@ import { intentOf } from '../src/terminal/stats.ts'
 import { ACT_KEEP, ALARM_MS, feedInsert, feedRow, LAG_KEEP, lagStats, Book, DEEP_EVERY_MS, DEEP_PAGES, DEEP_TAKE, FEED_IDLE_MS, feedSign, FREE_EVERY_MS, HOUR_MS, LIVE_VERSION, exportPage, importPage, liveActive, POLL_MS, QVAPAY, READS_PER_MIN, RESYNC_MS, sideKey, sseEvents, STREAM_MAX_MS, STREAM_STALL_MS, TAKE, TICKS, TRADES_KEEP_MS, type Act, type BookRefs, type BookSnapshot, type FeedEvent, type FeedSample, type LiveEnv, type LiveOffer, type LiveState, type Owner, type Side, type Trade } from './livebook.ts'
 import { deliverNotice, NOTICE_MAX_AGE_MS, NOTICES_PER_HOUR, offerNotice, offerWatchers, WATCH_TTL_MS, type Notice } from './offeralerts.ts'
 import { alertOther, OtherMarkets, saveOther } from './othermarkets.ts'
+import { mergeCompleted, ownCompleted } from './ownrate.ts'
 import { addCandle, candlePrice, markCandlesFrom, ownRefs, SLOT_MS } from './candles.ts'
 import { notify, type AlertEnv } from './alerts.ts'
 import { deliverPush, ownerPush, pushTargets, takerPush, TARGETS_TTL_MS, type PushEnv, type PushNotice } from './push.ts'
@@ -869,9 +870,16 @@ export class LiveBook {
 		const had = this.done.get(coin)
 		this.done.set(coin, { data: had?.data ?? null, at: Date.now() })
 		try {
-			const res = await fetch(`${QVAPAY}/p2p/completed_pairs_average?coin=${encodeURIComponent(coin)}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
-			if (!res.ok) throw new Error(String(res.status))
-			this.done.set(coin, { data: (await res.json()) as CompletedRates, at: Date.now() })
+			// La nuestra (ownrate.ts) y la de QvaPay a la vez: con una que conteste, vale
+			const [qp, own] = await Promise.all([
+				fetch(`${QVAPAY}/p2p/completed_pairs_average?coin=${encodeURIComponent(coin)}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
+					.then(async (res) => (res.ok ? ((await res.json()) as CompletedRates) : null))
+					.catch(() => null),
+				ownCompleted(this.env.DB, coin).catch((e: Error) => (console.error(`tasa propia: ${e.message}`), null)),
+			])
+			const data = mergeCompleted(qp, own)
+			if (!data) throw new Error('sin completadas')
+			this.done.set(coin, { data, at: Date.now() })
 			this.pushStats(coin)
 		} catch {
 			// Se reintenta antes (en un minuto) en vez de esperar el ciclo entero
