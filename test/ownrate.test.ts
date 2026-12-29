@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, readdirSync } from 'node:fs'
-import { mergeRates, ownCompleted, ownPublic, ownRates, rateOf, trust } from '../worker/ownrate.ts'
+import { mergeRates, opsOf, ownCompleted, ownPublic, ownRates, rateOf, trust } from '../worker/ownrate.ts'
 import { collect, type D1 } from '../worker/rates.ts'
 import { relay } from '../worker/relay.ts'
 
@@ -37,6 +37,18 @@ test('tasa propia: mediana de lo hecho en 24 h, con compra y venta aparte; lo cr
 	s.op('BANK_CUP', 30, 900)
 	const r = (await ownRates(s.d1, ['BANK_CUP', 'PIX'], NOW)).get('BANK_CUP')!
 	assert.deepEqual([r.median, r.median_buy, r.median_sell, r.count, r.count_buy, r.window_hours], [1240, 1215, 1250, 5, 2, 24])
+})
+
+test('tasa propia: una parte que se tomó y volvió al libro no es una operación', () => {
+	const f = (t: number, change: string, avail: number, amount = 100) => ({ t, offer: 'a', kind: 'flexible', change, type: 'sell', amount, receive: amount * (1000 + t), avail })
+	const ps = (rows: ReturnType<typeof f>[]) => opsOf(rows).map((o) => o.p - 1000)
+	// Tomas de ?, 20 y 30; vuelven 20: se quita la segunda
+	assert.deepEqual(ps([f(1, 'taken', 90), f(2, 'taken', 70), f(3, 'taken', 40), f(4, 'paused', 60)]), [1, 3])
+	// Vuelve la primera, de la que no se sabía la cantidad
+	assert.deepEqual(ps([f(1, 'taken', 90), f(2, 'taken', 70), f(3, 'paused', 80)]), [2])
+	// Pausas que no cambian lo tomado (también si el dueño sube el total), o sin toma antes: nada
+	assert.deepEqual(ps([f(0, 'paused', 100), f(1, 'taken', 90), f(2, 'paused', 90), f(3, 'paused', 190, 200)]), [1])
+	assert.deepEqual(ps([f(1, 'paused', 50), f(2, 'paused', 80)]), [])
 })
 
 test('tasa propia: con pocas operaciones se va a 72 h o a una semana, y con menos de 3 no hay', async () => {

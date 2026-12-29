@@ -1,9 +1,9 @@
 // «Operaciones»: los precios de lo que se completó de 1 h a una semana, de nuestro historial del feed
 // (feed_log, 30 días). QvaPay da las completadas solo de 48 h y sin decir si eran compras o ventas; aquí se cuentan las
-// fijas completadas y las tomas de las de rango (de esas el feed no avisa cuando se completan, y alguna toma se cancela
-// después: el total sale algo por encima del de QvaPay; los precios, iguales). Se manda ya resumido (estadísticas y
+// fijas completadas y las tomas de las de rango, menos las que se devolvieron (ownrate.ts). Se manda ya resumido (estadísticas y
 // barras por lado), no cada operación: 30 días de CUP son miles. Solo precios: ni ofertas ni usuarios
 
+import { loadOps } from './ownrate.ts'
 import type { D1 } from './rates.ts'
 
 // Los rangos, en horas. Con Pro, los cortos (1 h a 24 h); de 48 h a una semana, para todos
@@ -93,12 +93,5 @@ export function summarizeDone(rows: { p: number; side: string }[], hours: number
 }
 
 export async function loadCompleted(db: D1, coin: string, hours: DoneHours, now = Date.now()): Promise<DoneRange> {
-	const rows = await db
-		.prepare("SELECT receive, amount, type FROM feed_log WHERE coin = ? AND t >= ? AND (event = 'completed' OR change = 'taken') AND amount > 0 AND receive > 0")
-		.bind(coin, now - hours * 3600_000)
-		.all<{ receive: number; amount: number; type: string }>()
-	return summarizeDone(
-		rows.results.map((r) => ({ p: r.receive / r.amount, side: r.type === 'buy' ? 'buy' : 'sell' })),
-		hours,
-	)
+	return summarizeDone(await loadOps(db, coin, hours, now), hours)
 }

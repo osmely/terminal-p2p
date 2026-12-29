@@ -70,18 +70,62 @@ export const trust = (own: { count: number; window_hours?: number } | null, qp: 
 	!!own && (!qp?.count || own.count / (own.window_hours || 24) >= (OWN_SHARE * qp.count) / (qp.window_hours || 24))
 
 const DONE_SQL = "(event = 'completed' OR change = 'taken') AND amount > 0 AND receive > 0"
-interface Row {
-	coin: string
+export interface FeedOp {
 	t: number
-	receive: number
-	amount: number
+	offer: string
+	kind: string
+	change: string | null
 	type: string
+	amount: number
+	receive: number
+	avail: number | null
 }
-const toOp = (r: Row): Op => ({ t: r.t, p: r.receive / r.amount, side: r.type === 'buy' ? 'buy' : 'sell' })
 
-async function loadOps(db: D1, coin: string, hours: number, now: number): Promise<Op[]> {
-	const { results } = await db.prepare(`SELECT coin, t, receive, amount, type FROM feed_log WHERE coin = ? AND t >= ? AND ${DONE_SQL}`).bind(coin, now - hours * HOUR_MS).all<Row>()
-	return results.map(toOp)
+// De las filas del feed (en orden) a operaciones. En las de rango, el que toma una parte a veces no paga: QvaPay pausa la
+// oferta y esa parte vuelve a estar disponible, sin un aviso propio (una de cada cinco tomas en CUP). Se nota en que lo
+// tomado de la oferta (total menos disponible) baja: se quita la toma de esa cantidad, la más reciente
+export function opsOf(rows: FeedOp[]): Op[] {
+	const out: (Op | null)[] = []
+	const offers = new Map<string, { taken: number | null; open: { i: number; size: number | null }[] }>()
+	for (const r of rows) {
+		const op = (): Op => ({ t: r.t, p: r.receive / r.amount, side: r.type === 'buy' ? 'buy' : 'sell' })
+		if (r.kind !== 'flexible') {
+			out.push(op())
+			continue
+		}
+		let o = offers.get(r.offer)
+		if (!o) offers.set(r.offer, (o = { taken: null, open: [] }))
+		const taken = r.avail === null ? null : r.amount - r.avail
+		const moved = taken === null || o.taken === null ? null : taken - o.taken
+		if (r.change === 'taken') {
+			o.open.push({ i: out.length, size: moved })
+			out.push(op())
+		} else if (moved !== null && moved < -0.005) {
+			// Si ninguna mide eso, la que no se sabe cuánto fue (la primera que se vio de esa oferta)
+			let k = o.open.findLastIndex((x) => x.size !== null && Math.abs(x.size + moved) < 0.02)
+			if (k < 0) k = o.open.findLastIndex((x) => x.size === null)
+			if (k >= 0) out[o.open.splice(k, 1)[0].i] = null
+		}
+		if (taken !== null) o.taken = taken
+	}
+	return out.filter((x): x is Op => x !== null)
+}
+
+// Las hechas (índice feed_log_done) y, de esas ofertas de rango, sus pausas (por el índice de la oferta): nada más
+export async function loadOps(db: D1, coin: string, hours: number, now: number): Promise<Op[]> {
+	const cols = 't, rx, offer, kind, change, type, amount, receive, avail'
+	const since = now - hours * HOUR_MS
+	const { results } = await db
+		.prepare(
+			`WITH d AS (SELECT ${cols} FROM feed_log WHERE coin = ?1 AND t >= ?2 AND ${DONE_SQL})
+			SELECT * FROM d
+			UNION ALL
+			SELECT ${cols} FROM feed_log WHERE offer IN (SELECT offer FROM d WHERE kind = 'flexible') AND event = 'range_closed' AND t >= ?2 AND change = 'paused' AND amount > 0
+			ORDER BY t, rx`,
+		)
+		.bind(coin, since)
+		.all<FeedOp>()
+	return opsOf(results)
 }
 
 // La de todos los mercados. Primero las últimas 24 h; solo donde hay pocas se va más atrás (son mercados pequeños: pocas filas)
