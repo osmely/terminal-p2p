@@ -318,6 +318,7 @@ function selectCoin(tick, keepSheet = false) {
 	setMarketKind('p2p')
 	state.coin = tick
 	store.set('coin', tick)
+	releaseBook()
 	$('asks').classList.remove('all')
 	$('bids').classList.remove('all')
 	state.book = null
@@ -835,7 +836,51 @@ function paintBookMore() {
 	}
 }
 
+// Con el botón apretado sobre el libro (arrastrando su barra o a mitad de un clic) o mientras se desplaza, no se repinta:
+// al soltar o parar se pone al día. Al arrastrar la barra el navegador no siempre avisa de que se soltó: vale también el
+// primer movimiento sin botón y, si no llega nada, HOLD_MS sin desplazarse
+const HOLD_MS = 5000
+const SCROLL_HOLD_MS = 150
+const bookHold = { timer: 0, pressed: false, coin: '', late: false }
+function holdBook() {
+	clearTimeout(bookHold.timer)
+	bookHold.coin = state.coin
+	bookHold.timer = setTimeout(releaseBook, bookHold.pressed ? HOLD_MS : SCROLL_HOLD_MS)
+}
+function releaseBook() {
+	clearTimeout(bookHold.timer)
+	const { late } = bookHold
+	Object.assign(bookHold, { timer: 0, pressed: false, late: false })
+	// Después del clic, que viene justo detrás de soltar: si la fila cambiara antes, se perdería
+	if (late) setTimeout(render, 50)
+}
+
+// Pinta un lado sin mover lo que se está mirando: la primera fila visible que siga en el libro se queda a la misma altura.
+// En la punta (el mejor precio, o a menos de una fila) no: ahí lo que se quiere ver es siempre lo mejor
+const TIP_PX = 30
+const selfScroll = new Map()
+function paintSide(box, html) {
+	const rowsOf = () => [...box.querySelectorAll(':scope > .lvl')].map((el) => ({ id: el.dataset.group ?? el.dataset.uuid, el }))
+	let kept = []
+	if (Math.abs(box.scrollTop) > TIP_PX) {
+		const top = box.getBoundingClientRect().top
+		const end = top + box.clientHeight
+		kept = rowsOf().map(({ id, el }) => ({ id, box: el.getBoundingClientRect() })).filter((r) => r.box.bottom > top && r.box.top < end).sort((x, y) => x.box.top - y.box.top)
+	}
+	box.innerHTML = html
+	if (!kept.length) return
+	const now = new Map(rowsOf().map(({ id, el }) => [id, el]))
+	const keep = kept.find((r) => now.has(r.id))
+	const moved = keep ? now.get(keep.id).getBoundingClientRect().top - keep.box.top : 0
+	if (Math.abs(moved) < 1) return
+	const was = box.scrollTop
+	box.scrollTop += moved
+	// El aviso de desplazamiento que provoca esto no es del usuario: se reconoce por dónde quedó
+	if (box.scrollTop !== was) selfScroll.set(box, box.scrollTop)
+}
+
 function renderBook(b, asks, bids) {
+	if (bookHold.timer && bookHold.coin === state.coin) return void (bookHold.late = true)
 	diffBook(b)
 	// Mismo rango para los dos lados, según el primer precio del libro
 	const step = stepOf(asks[0]?.price ?? bids[0]?.price ?? 1)
@@ -862,8 +907,8 @@ function renderBook(b, asks, bids) {
 		}
 		return rows.map(({ l, cum }) => levelRow(l, s, cum, max)).join('')
 	}
-	$('asks').innerHTML = side(asks, 'ask')
-	$('bids').innerHTML = side(bids, 'bid')
+	paintSide($('asks'), side(asks, 'ask'))
+	paintSide($('bids'), side(bids, 'bid'))
 	paintBookMore()
 	renderGroupBtn(asks[0]?.price ?? bids[0]?.price)
 	const hidden = b.ask.levels.length + b.bid.levels.length - asks.length - bids.length
@@ -2563,6 +2608,13 @@ function bind() {
 			tip.style.top = `${y}px`
 		})
 		el.addEventListener('mouseleave', () => (tip.hidden = true))
+		// Con el dedo no: ahí solo cuenta el desplazamiento
+		el.addEventListener('pointerdown', (e) => {
+			if (e.pointerType === 'touch' || e.button !== 0) return
+			bookHold.pressed = true
+			holdBook()
+		})
+		el.addEventListener('scroll', () => selfScroll.get(el) !== el.scrollTop && holdBook(), { passive: true })
 		el.addEventListener('click', (e) => {
 			const row = e.target.closest('.lvl')
 			if (!row) return
@@ -2578,6 +2630,8 @@ function bind() {
 			else window.open(`https://www.qvapay.com/p2p/${row.dataset.uuid}`, '_blank', 'noopener')
 		})
 	}
+	for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => bookHold.pressed && releaseBook())
+	window.addEventListener('pointermove', (e) => bookHold.pressed && !e.buttons && releaseBook(), { passive: true })
 	window.addEventListener('resize', () => drawActive())
 	bindOffers()
 }
