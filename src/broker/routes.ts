@@ -843,8 +843,8 @@ export class Broker {
 		// Una regla de venta «Sin datos de cobro» (noDetails): el chat solo lleva la firma; los datos los manda el vendedor
 		if (side === 'sell' && !details.length && b.noDetails !== true) return json(400, { error: tl('routes.needDetails') })
 		// El radar puede probar con otra oferta si pierde esta, pero solo si QvaPay deja tomar ya: si hubiera que esperar
-		// al cupo de tomas (2 por minuto), cuando llegue ya no estaría
-		if (b.noWait && acc.client.waitMs('apply') > 1500) return json(200, { ok: false, busy: true, error: tl('routes.noSlot') })
+		// al cupo de tomas, cuando llegue ya no estaría. Y como mucho RADAR_CHAIN al minuto: compra solo, sin nadie mirando
+		if (b.noWait && (acc.client.used('apply') >= RADAR_CHAIN || acc.client.waitMs('apply') > 1500)) return json(200, { ok: false, busy: true, error: tl('routes.noSlot') })
 		const t0 = Date.now()
 		// Comprando con el libro recién leído (como mucho FAST_MS), sin la lectura previa
 		const seen = Number(b.seen) > 0 && Number(b.seen) <= Date.now() + 1000 ? Number(b.seen) : undefined
@@ -1376,7 +1376,9 @@ export const FAST_MS = 3000
 // Sin la lectura previa, en una por rango sin número de orden vale la tuya más nueva desde FAST_SINCE_MS antes
 const FAST_SINCE_MS = 5 * 60_000
 
-// Orden inteligente: hasta 2 tomas (QvaPay deja tomar 2 por minuto)
+// Tomas al minuto a partir de las que el radar ya no encadena otra (QvaPay deja 4)
+const RADAR_CHAIN = 2
+// Orden inteligente: hasta 2 tomas (QvaPay deja tomar 4 por minuto)
 export const SMART_TAKES = 2
 // Solo contrapartes con historial: el plan no elige por ti una cuenta nueva solo porque es la más barata
 export const SMART_MIN_OPS = 10

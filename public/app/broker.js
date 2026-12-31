@@ -477,7 +477,7 @@ const NEXT = {
 }
 
 // Cancelar una oferta publicada, desde la lista o desde su ventana. Mientras QvaPay responde, su botón dice
-// «Cancelando…» y no se puede pedir otra vez: QvaPay deja cancelar una oferta cada 20 s y la siguiente espera su turno
+// «Cancelando…» y no se puede pedir otra vez: QvaPay deja cancelar una oferta cada 5 s y la siguiente espera su turno
 // sin que se viera nada, así que se pulsaba de nuevo y la repetida fallaba («no está disponible para cancelar»).
 // null si ya se estaba cancelando
 async function cancelOffer(uuid) {
@@ -2502,7 +2502,7 @@ function renderTake(uuid, side, l, coin, preset) {
 	})
 	$('modalBody').querySelector('[data-peer]')?.addEventListener('click', (e) => showPeer(e.currentTarget.dataset.peer))
 	upd()
-	// Con requisitos, QvaPay dice si los cumples: si no, se avisa antes de gastar un intento de los 2 por minuto
+	// Con requisitos, QvaPay dice si los cumples: si no, se avisa antes de gastar un intento de los 4 por minuto
 	if (req && bk.acct.connected) checkRequirements(uuid, l)
 	$('tkGo')?.addEventListener('click', async () => {
 		const a = amount()

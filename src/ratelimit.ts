@@ -6,19 +6,24 @@ export interface BucketSpec {
 	windowMs: number
 }
 
-// Límites documentados por QvaPay, con algo de margen
+// Límites documentados por QvaPay (vistos en qvapay.com/docs el 30 dic 2026), con algo de margen
 export const QVAPAY_BUCKETS = {
 	list: { max: 22, windowMs: 60_000 }, // GET /p2p: 25/min por cuenta
 	general: { max: 3, windowMs: 5_500 }, // resto: 3 cada 5 s
-	cancel: { max: 1, windowMs: 20_500 },
-	paid: { max: 1, windowMs: 10_500 },
-	received: { max: 1, windowMs: 10_500 },
+	chat: { max: 90, windowMs: 60_000 }, // GET /p2p/:uuid/chat: 120/min, sumando todos los chats
+	chatSend: { max: 25, windowMs: 60_000 }, // POST /p2p/:uuid/chat, texto: 30 mensajes/min
+	chatImage: { max: 8, windowMs: 60_000 }, // POST /p2p/:uuid/chat, imagen: 10/min (aparte: subir una no frena el texto)
+	proof: { max: 5, windowMs: 60_000 }, // POST /p2p/:uuid/attachments: 6/min
+	rate: { max: 16, windowMs: 60_000 }, // POST y PATCH /p2p/:uuid/rate: 20/min
+	cancel: { max: 1, windowMs: 5_500 }, // POST /p2p/:uuid/cancel: 1 cada 5 s
+	paid: { max: 1, windowMs: 10_500 }, // POST /p2p/:uuid/paid: 1 cada 10 s
+	received: { max: 1, windowMs: 5_500 }, // POST /p2p/:uuid/received: 1 cada 5 s
 	averages: { max: 1, windowMs: 60_000 }, // cacheado 60 s del lado del servidor
 	completed: { max: 8, windowMs: 60_000 }, // /p2p/completed_pairs_average: 10/min por IP
 	create: { max: 1, windowMs: 10_500 }, // POST /p2p/create: 1 cada 10 s
-	edit: { max: 1, windowMs: 10_500 }, // POST /p2p/:uuid/edit: 1 cada 10 s
+	edit: { max: 1, windowMs: 5_500 }, // POST /p2p/:uuid/edit: 1 cada 5 s
 	pause: { max: 5, windowMs: 61_000 }, // POST /p2p/:uuid/pause: 5/min
-	apply: { max: 2, windowMs: 61_000 }, // POST /p2p/:uuid/apply: 2/min
+	apply: { max: 4, windowMs: 61_000 }, // POST /p2p/:uuid/apply: 4/min
 	coins: { max: 2, windowMs: 60_000 }, // GET /coins (público)
 } satisfies Record<string, BucketSpec>
 
@@ -77,6 +82,12 @@ class Bucket {
 		const t = this.now()
 		const live = this.stamps.filter((s) => t - s < this.spec.windowMs)
 		return live.length < this.spec.max ? 0 : this.spec.windowMs - (t - live[0])
+	}
+
+	// Cuántas llamadas llevamos en la ventana, contando las que esperan
+	used() {
+		const t = this.now()
+		return this.stamps.filter((s) => t - s < this.spec.windowMs).length + this.queue.length
 	}
 
 	// Tras un 429 nadie más entra hasta que pase `ms`
@@ -138,6 +149,10 @@ export class RateLimiter<K extends string> {
 
 	waitMs(key: K) {
 		return this.bucket(key).waitMs()
+	}
+
+	used(key: K) {
+		return this.bucket(key).used()
 	}
 
 	penalize(key: K, ms: number) {

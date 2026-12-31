@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RateLimiter } from '../src/ratelimit.ts'
+import { QVAPAY_BUCKETS, RateLimiter } from '../src/ratelimit.ts'
 
 test('no pasa de max llamadas por ventana y respeta el orden (las de fondo dejan un hueco libre)', async () => {
 	const limiter = new RateLimiter({ k: { max: 3, windowMs: 200 } })
@@ -73,4 +73,42 @@ test('prioridades: tomar una oferta (3) sale antes que el chat (2) y que todo lo
 	all.push(job('chat', 2), job('detalle', 1), job('tomar', 3))
 	await Promise.all(all)
 	assert.deepEqual(done, ['a', 'tomar', 'chat', 'detalle', 'b'])
+})
+
+// Cuántas salen como mucho en cualquier ventana de `per` ms, con mucha cola y todas urgentes (sin hueco reservado)
+async function burst(name: keyof typeof QVAPAY_BUCKETS, jobs: number, per: number) {
+	let now = 0
+	const real = globalThis.setTimeout
+	const at: number[] = []
+	// El reloj de mentira avanza lo que cada espera pide: así un minuto de cola se prueba al momento
+	globalThis.setTimeout = ((fn: () => void, ms = 0) => real(() => ((now += ms), fn()), 0)) as typeof setTimeout
+	try {
+		const l = new RateLimiter(QVAPAY_BUCKETS, () => now)
+		await Promise.all(Array.from({ length: jobs }, () => l.run(name, async () => void at.push(now), 1)))
+	} finally {
+		globalThis.setTimeout = real
+	}
+	return Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + per).length))
+}
+
+test('los cupos no pasan de lo que QvaPay deja en ninguna ventana', async () => {
+	const allowed: [keyof typeof QVAPAY_BUCKETS, number, number][] = [
+		['list', 25, 60_000], ['general', 3, 5_000], ['chat', 120, 60_000], ['chatSend', 30, 60_000], ['chatImage', 10, 60_000], ['proof', 6, 60_000], ['rate', 20, 60_000],
+		['cancel', 1, 5_000], ['received', 1, 5_000], ['edit', 1, 5_000], ['paid', 1, 10_000], ['create', 1, 10_000], ['pause', 5, 60_000], ['apply', 4, 60_000], ['completed', 10, 60_000],
+	]
+	for (const [name, max, per] of allowed) {
+		const got = await burst(name, max * 3 + 2, per)
+		assert.ok(got <= max && got >= 1, `${name}: ${got} en ${per} ms (QvaPay deja ${max})`)
+	}
+})
+
+test('used: cuenta las de la ventana y las que esperan', async () => {
+	const l = new RateLimiter({ k: { max: 1, windowMs: 80 } })
+	assert.equal(l.used('k'), 0)
+	const all = [l.run('k', async () => {}), l.run('k', async () => {})]
+	await new Promise((r) => setTimeout(r, 10))
+	assert.equal(l.used('k'), 2)
+	await Promise.all(all)
+	await new Promise((r) => setTimeout(r, 90))
+	assert.equal(l.used('k'), 0)
 })

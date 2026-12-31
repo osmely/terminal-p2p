@@ -454,7 +454,7 @@
 	'broker.nextModerator': 'A moderator is reviewing the dispute',
 	'broker.nextRate': 'Rate the counterparty',
 	'broker.cancellingOffer': 'Cancelling the offer…',
-	'broker.cancelQueued': 'QvaPay only allows cancelling one offer every 20 seconds: yours is queued, no need to tap again',
+	'broker.cancelQueued': 'QvaPay only allows cancelling one offer every 5 seconds: yours is queued, no need to tap again',
 	'broker.yourOfferLine': 'your offer',
 	'broker.tradesNoAccount': 'Connect your QvaPay account to follow your P2P trades here.',
 	'broker.sideBuy': 'Buy',

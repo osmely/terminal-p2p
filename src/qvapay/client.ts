@@ -162,7 +162,7 @@ export class QvaPayClient {
 
 	async getChat(uuid: string, order?: string, urgent: Priority = false) {
 		const res = await this.request<{ chat: ChatMessage[] }>('GET', `/p2p/${uuid}/chat`, {
-			bucket: 'general',
+			bucket: 'chat',
 			urgent,
 			query: { order },
 		})
@@ -310,7 +310,7 @@ export class QvaPayClient {
 	async rate(uuid: string, order: string | undefined, rating: number, comment?: string, edit = false, urgent: Priority = false) {
 		if (this.dryRun) return void log.info(`[DRY] ${edit ? 'PATCH' : 'POST'} /p2p/${uuid}/rate`, { order, rating })
 		// Sin etiquetas automáticas: "rápido" o "confiable" no valen para una mala nota
-		const opts = { bucket: 'general' as const, body: { order, rating, comment }, write: true, urgent }
+		const opts = { bucket: 'rate' as const, body: { order, rating, comment }, write: true, urgent }
 		if (edit)
 			try {
 				return void (await this.request('PATCH', `/p2p/${uuid}/rate`, opts))
@@ -335,7 +335,7 @@ export class QvaPayClient {
 		const form = new FormData()
 		form.append('file', file, name)
 		if (message) form.append('message', message)
-		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'general', query: { order }, form, write: true, urgent, timeoutMs: CHAT_IMAGE_TIMEOUT_MS })
+		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'chatImage', query: { order }, form, write: true, urgent, timeoutMs: CHAT_IMAGE_TIMEOUT_MS })
 	}
 
 	// Comprobante del pago (JPG, PNG, WEBP o PDF, hasta 4 MB). Solo quien paga; no se puede borrar ni reemplazar
@@ -346,17 +346,22 @@ export class QvaPayClient {
 		}
 		const form = new FormData()
 		form.append('file', file, name)
-		return this.request<{ attachment?: Attachment }>('POST', `/p2p/${uuid}/attachments`, { bucket: 'general', query: { order }, form, write: true, urgent, timeoutMs: PROOF_TIMEOUT_MS })
+		return this.request<{ attachment?: Attachment }>('POST', `/p2p/${uuid}/attachments`, { bucket: 'proof', query: { order }, form, write: true, urgent, timeoutMs: PROOF_TIMEOUT_MS })
 	}
 
 	async sendChat(uuid: string, message: string, order?: string, urgent: Priority = false) {
 		if (this.dryRun) return void log.info(`[DRY] POST /p2p/${uuid}/chat${order ? `?order=${order}` : ''}`)
-		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'general', query: { order }, body: { message }, write: true, urgent })
+		await this.request('POST', `/p2p/${uuid}/chat`, { bucket: 'chatSend', query: { order }, body: { message }, write: true, urgent })
 	}
 
 	// Lo que esperaría ahora una llamada del bucket (0 si hay cupo)
 	waitMs(bucket: BucketName) {
 		return this.limiter.waitMs(bucket)
+	}
+
+	// Cuántas llamadas del bucket van en su ventana
+	used(bucket: BucketName) {
+		return this.limiter.used(bucket)
 	}
 
 	// ── Transporte ─────────────────────────────────────────────────────────

@@ -135,6 +135,7 @@ function smartQvaPay(failApply?: string, failCreate = false) {
 	// Las lecturas del detalle, aparte (los tests de antes solo miran las escrituras)
 	const gets: string[] = []
 	let applyWait = 0
+	let applyUsed = 0
 	// Como el detalle real de QvaPay: el dueño viene sin su historial (operaciones y ★ solo salen en el listado)
 	const seller = (u: string) => ({ uuid: `u-${u}`, username: u, kyc: true, vip: false })
 	const offers: Record<string, P2POffer> = {
@@ -169,8 +170,9 @@ function smartQvaPay(failApply?: string, failCreate = false) {
 		sendChat: async (uuid: string, message: string) => void calls.push(`chat:${uuid}:${message}`),
 		editOffer: async (uuid: string, body: unknown) => void calls.push(`edit:${uuid}:${JSON.stringify(body)}`),
 		waitMs: () => applyWait,
+		used: () => applyUsed,
 	}
-	return { client: client as unknown as QvaPayClient, calls, offers, created, gets, setApplyWait: (ms: number) => void (applyWait = ms) }
+	return { client: client as unknown as QvaPayClient, calls, offers, created, gets, setApplyWait: (ms: number) => void (applyWait = ms), setApplyUsed: (n: number) => void (applyUsed = n) }
 }
 
 async function smartSetup(failApply?: string, failCreate = false) {
@@ -402,6 +404,17 @@ test('radar: otra toma seguida solo si QvaPay deja tomar ya; vendiendo nunca se 
 	const r = (await post({ offer: 's2', amount: 50, side: 'buy', coin: 'BANK_CUP', price: 1050, seen: Date.now(), kind: 'flexible', user: 'leo', noWait: true })).body
 	assert.deepEqual([r.ok, r.busy], [false, true])
 	assert.deepEqual(fake.calls, [])
+	// Aunque QvaPay deje 4 al minuto, el radar no encadena otra a partir de 2; la que no va encadenada, sí
+	fake.setApplyWait(0)
+	fake.setApplyUsed(2)
+	const take = (noWait: boolean) => post({ offer: 's2', amount: 50, side: 'buy', coin: 'BANK_CUP', price: 1050, seen: Date.now(), kind: 'flexible', user: 'leo', noWait })
+	assert.equal((await take(true)).body.busy, true)
+	assert.deepEqual(fake.calls, [])
+	fake.setApplyUsed(1)
+	assert.notEqual((await take(true)).body.busy, true)
+	assert.deepEqual(fake.calls, ['apply:s2:50'])
+	fake.calls.length = 0
+	fake.setApplyUsed(0)
 	// Vendiendo con el libro recién leído también se lee antes (saldo y oferta a la vez)
 	fake.setApplyWait(0)
 	fake.offers.b1.receive = '51000' // 1020: ya no llega a tu 1040
