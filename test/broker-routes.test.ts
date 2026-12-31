@@ -583,3 +583,42 @@ test('completadas por partes: las que siguen en curso no se dan por cerradas, y 
 	const parts = (await get('/history/parts?offers=r1,r2,r9,no/vale')).body.offers
 	assert.deepEqual(parts.map((o: { uuid: string; ok: boolean; final: boolean; done: unknown[] }) => [o.uuid, o.ok, o.final, o.done.length]), [['r1', true, true, 2], ['r2', true, false, 1], ['r9', false, false, 0]])
 })
+
+test('mis operaciones: el estado de la lista se enseña al momento, sin esperar a los detalles ni a los chats', async () => {
+	const fake = fakeQvaPay()
+	const me = { uuid: 'me', username: 'yo' }
+	fake.offers.r1 = { uuid: 'r1', type: 'sell', coin: 'ETECSA', amount: '50', receive: '14000', status: 'open', offer_kind: 'flexible', available_amount: '20', updated_at: new Date().toISOString(), User: me, Orders: [{ uuid: 'ord1', status: 'processing', amount: '30', receive: '8400', Taker: { uuid: 't1', username: 'comprador' } }] } as unknown as P2POffer
+	const acc = { sid: 'sid1', me: await fake.client.me(), client: fake.client }
+	const shown: { trades: { id: string; status: string }[] }[] = []
+	const broker = new Broker({ accounts: { get: async () => acc } as unknown as AccountStore, market: { wake() {} }, dryRun: false, onTrades: (p) => void shown.push(structuredClone(p)) })
+	const get = async (p: string) => (await broker.handle(new Request(BASE + p, { headers: HEADERS })))!.json() as any
+	// Los detalles y los chats, parados
+	const c = fake.client as unknown as Record<string, (...a: any[]) => Promise<unknown>>
+	const real = { offer: c.getOffer, chat: c.getChat }
+	let goOffer = () => {}
+	let goChat = () => {}
+	const offerGate = new Promise<void>((r) => (goOffer = r))
+	const chatGate = new Promise<void>((r) => (goChat = r))
+	c.getOffer = async (...a) => (await offerGate, real.offer(...a))
+	c.getChat = async (...a) => (await chatGate, real.chat(...a))
+	const long = get('/trades')
+	const tick = () => new Promise((r) => setTimeout(r, 5))
+	await tick()
+	assert.equal(shown.length, 1)
+	const fixed = Object.values(fake.offers).find((o) => o.uuid !== 'r1' && o.status === 'processing')!
+	assert.equal(shown[0].trades.find((t) => t.id.startsWith(fixed.uuid))?.status, 'processing')
+	// La operación avanza con la lectura larga aún a medias: la corta lo dice ya
+	fixed.status = 'paid'
+	const quick = await get('/trades?quick=1')
+	assert.equal(quick.trades.find((t: { id: string }) => t.id.startsWith(fixed.uuid)).status, 'paid')
+	goOffer()
+	await tick()
+	assert.ok(shown.at(-1)!.trades.some((t) => t.id === 'r1:ord1'))
+	goChat()
+	// Y la larga acaba con lo más nuevo, no con su lista del principio
+	const { trades, alerts } = await long
+	assert.equal(trades.find((t: { id: string }) => t.id.startsWith(fixed.uuid)).status, 'paid')
+	assert.ok(Array.isArray(alerts))
+	// Sin ninguna en marcha, la corta no dice nada
+	assert.equal((await get('/trades?quick=1')).trades, null)
+})

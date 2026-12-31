@@ -74,6 +74,11 @@ const REQUIREMENTS: Record<keyof Requirements, number[]> = {
 }
 
 // Lectura anterior de cada cuenta, para saber qué cambió
+export interface PartialTrades {
+	trades: Trade[]
+	openOffers: Trade[]
+}
+
 interface Seen {
 	user: string
 	last: { trades: Trade[]; openOffers: Trade[] } | null
@@ -201,7 +206,13 @@ export class Broker {
 	// y un segundo «Liberar» en ese rato acababa en «403: No se puede recibir esta oferta»
 	private released = new Map<string, number>()
 
-	constructor(opts: { accounts: AccountStore; market: Pick<Market, 'wake'>; dryRun: boolean }) {
+	// «En curso» por partes: lo que se va sabiendo durante una lectura larga (ver trades)
+	private readonly onTrades: ((p: PartialTrades) => void) | null
+	// La lectura en marcha: su última lista de QvaPay y las órdenes de tus ofertas por rango que ya llegaron
+	private reading: { user: string; list: { trades: Trade[]; openOffers: Trade[] }; merge: () => Trade[] } | null = null
+
+	constructor(opts: { accounts: AccountStore; market: Pick<Market, 'wake'>; dryRun: boolean; onTrades?: (p: PartialTrades) => void }) {
+		this.onTrades = opts.onTrades ?? null
 		this.accounts = opts.accounts
 		this.market = opts.market
 		this.dryRun = opts.dryRun
@@ -233,7 +244,7 @@ export class Broker {
 			if (!acc) return json(401, { error: tl('routes.connectFirst') })
 			switch (route) {
 				case 'GET /trades':
-					return await this.trades(acc)
+					return url.searchParams.get('quick') === '1' ? await this.quickTrades(acc) : await this.trades(acc)
 				case 'POST /stats':
 					// Va del terminal a aquí mismo, en el navegador: un historial largo pasa del tope de readJson
 					return this.stats(await req.json())
@@ -371,6 +382,7 @@ export class Broker {
 	}
 
 	private async disconnect({ url, sid }: Ctx) {
+		this.reading = null
 		// En el navegador las peticiones a /api/broker no llevan cookie: la cuenta se borra siempre
 		await this.accounts.disconnect(sid ?? '')
 		return json(200, { connected: false }, { 'Set-Cookie': cookie(url, '', 0) })
@@ -449,7 +461,6 @@ export class Broker {
 
 	private async trades(acc: Account) {
 		const list = await acc.client.listOffers({ my: true, take: 50 })
-		const { trades, openOffers } = toTrades(list.data, acc.me.uuid)
 		// Si un detalle falla, sus órdenes de la lectura anterior siguen: si desaparecieran un ciclo,
 		// al volver no se sabría qué cambió entretanto y se perdería el aviso
 		const before = this.seen?.user === acc.me.uuid ? (this.seen.last?.trades ?? []) : []
@@ -472,30 +483,54 @@ export class Broker {
 			.sort((a, b) => a.rank - b.rank)
 			.slice(0, FLEX_WATCH)
 			.map((x) => x.o)
-		const orders = await Promise.all(
-			flex.map((o) =>
-				acc.client
-					.getOffer(o.uuid)
-					.then((d) => this.flexKeep(o, d, orderTrades(d, acc.me.uuid)))
-					.catch(() => previousOrders(o.uuid)),
-			),
-		)
-		// Las que no tocó leer esta vez conservan lo de la lectura anterior
+		// Las que no toca leer esta vez conservan lo de la lectura anterior
 		const read = new Set(flex.map((o) => o.uuid))
 		const listed = new Set(list.data.map((o) => o.uuid))
 		const kept = before.filter((t) => t.role === 'owner' && t.order && t.kind === 'flexible' && listed.has(t.offerUuid) && !read.has(t.offerUuid) && !done.some((d) => d.id === t.id))
-		const ids = new Set(trades.map((t) => t.id))
-		for (const t of [...orders.flat(), ...done, ...kept]) if (!ids.has(t.id)) (ids.add(t.id), trades.push(t))
+		const got = new Map<string, Trade[]>()
+		// Esta lectura puede tardar (QvaPay deja 3 peticiones cada 5 s): lo que ya se sabe se enseña al momento, primero
+		// la lista (el estado de casi todo) y luego cada oferta por rango según llega
+		const reading: NonNullable<typeof this.reading> = {
+			user: acc.me.uuid,
+			list: toTrades(list.data, acc.me.uuid),
+			merge: () => {
+				const all = [...reading.list.trades]
+				const ids = new Set(all.map((t) => t.id))
+				for (const t of [...flex.flatMap((o) => got.get(o.uuid) ?? previousOrders(o.uuid)), ...done, ...kept]) if (!ids.has(t.id)) (ids.add(t.id), all.push(t))
+				return all
+			},
+		}
+		this.reading = reading
+		const show = () => this.reading === reading && this.onTrades?.({ trades: reading.merge(), openOffers: reading.list.openOffers })
+		show()
 		await Promise.all(
-			trades
+			flex.map((o) =>
+				acc.client
+					.getOffer(o.uuid)
+					.then((d) => {
+						got.set(o.uuid, this.flexKeep(o, d, orderTrades(d, acc.me.uuid)))
+						show()
+					})
+					.catch(() => {}),
+			),
+		)
+		const chats = new Map<string, Trade['chat']>()
+		await Promise.all(
+			reading
+				.merge()
 				.filter((t) => CHAT_ACTIVE.has(t.status))
 				.slice(0, CHAT_WATCH)
 				.map(async (t) => {
 					const chat = await acc.client.getChat(t.offerUuid, t.order ?? undefined).catch(() => null)
 					const last = chat?.at(-1)
-					t.chat = chat ? { count: chat.length, lastId: last?.id ?? null, lastMine: last?.peer_id === acc.me.uuid, lastText: last?.message?.slice(0, 140) ?? null } : null
+					chats.set(t.id, chat ? { count: chat.length, lastId: last?.id ?? null, lastMine: last?.peer_id === acc.me.uuid, lastText: last?.message?.slice(0, 140) ?? null } : null)
 				}),
 		)
+		// Con la lista más nueva: mientras tanto pudo haber una lectura corta (quickTrades)
+		const openOffers = reading.list.openOffers
+		const trades = reading.merge()
+		if (this.reading === reading) this.reading = null
+		for (const t of trades) if (chats.has(t.id)) t.chat = chats.get(t.id)
 		// Los avisos se calculan contra la lectura anterior de esta misma cuenta
 		if (this.seen?.user !== acc.me.uuid) this.seen = { user: acc.me.uuid, last: null, sent: new Set() }
 		const seen = this.seen
@@ -514,6 +549,17 @@ export class Broker {
 		for (const t of trades) if (t.chat === null) t.chat = prevChat.get(t.id) ?? null
 		seen.last = { trades, openOffers }
 		return json(200, { trades, openOffers, alerts, pending: pendingCount(trades), dryRun: this.dryRun })
+	}
+
+	// Solo la lista (una petición, con su propio cupo): el estado de casi todo, mientras la lectura larga sigue con lo suyo,
+	// que la aprovecha. Sin avisos ni chats: de eso se encarga la larga
+	private async quickTrades(acc: Account) {
+		const { data } = await acc.client.listOffers({ my: true, take: 50 }, true)
+		const list = toTrades(data, acc.me.uuid)
+		const r = this.reading
+		if (r?.user !== acc.me.uuid) return json(200, { quick: true, trades: null, openOffers: null })
+		r.list = list
+		return json(200, { quick: true, trades: r.merge(), openOffers: list.openOffers })
 	}
 
 	private async trade({ url }: Ctx, acc: Account) {

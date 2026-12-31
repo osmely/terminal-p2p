@@ -377,15 +377,69 @@ function showConnect(title = tl('broker.connectTitle'), after = null) {
 
 // ── Mis operaciones ───────────────────────────────────────────────────
 // Una sola lectura a la vez: si QvaPay va lento, las siguientes no se acumulan en cola
+// (menos la corta, que solo trae la lista y no espera a la larga)
 let tradesBusy = false
+let quickBusy = false
+// Cómo quedó la última lectura entera, para saber si algo movió el saldo
+let tradesSign = null
+
+// Lo que ya sabemos de una operación (acabas de pagar o liberar, o su ventana lo dice) y la lista de QvaPay aún no: vale
+// lo más avanzado. Pasado un rato, manda QvaPay
+const STEP = { processing: 1, paid: 2, completed: 3 }
+const KNOWN_MS = 60_000
+const known = new Map()
+const tradeKey = (offer, order) => `${offer}:${order ?? ''}`
+function noteStatus(offer, order, status) {
+	if (!STEP[status]) return known.delete(tradeKey(offer, order))
+	known.set(tradeKey(offer, order), { status, at: Date.now() })
+	const next = withKnown(bk.trades)
+	if (next.every((t, i) => t === bk.trades[i])) return
+	bk.trades = next
+	renderTrades()
+}
+function withKnown(trades) {
+	return trades.map((t) => {
+		const k = known.get(tradeKey(t.offerUuid, t.order))
+		if (!k || Date.now() - k.at > KNOWN_MS || !(STEP[k.status] > (STEP[t.status] ?? 9))) return t
+		return { ...t, status: k.status, actions: k.status === 'completed' ? ['rate'] : t.payer ? ['wait_release'] : ['release', 'dispute'] }
+	})
+}
+
+// Lo que se va sabiendo durante una lectura larga: se pinta al momento. Los avisos y el saldo, al terminar
+function showTrades(r) {
+	if (!bk.acct.connected || !r?.trades) return
+	const trades = withKnown(r.trades)
+	// Sin cambios no se repinta: la tabla se queda quieta
+	const same = bk.tradesSeen && JSON.stringify([trades, r.openOffers]) === JSON.stringify([bk.trades, bk.openOffers])
+	bk.trades = trades
+	bk.openOffers = r.openOffers
+	if (!same) renderTrades()
+}
+document.addEventListener('tp:trades', (e) => showTrades(e.detail))
+
+async function quickTrades() {
+	if (quickBusy) return
+	quickBusy = true
+	try {
+		showTrades(await api('/trades?quick=1'))
+	} catch {
+		// La larga sigue en marcha: ella dirá
+	} finally {
+		quickBusy = false
+	}
+}
+
 async function loadTrades() {
-	if (!bk.acct.connected || tradesBusy) return
+	if (!bk.acct.connected) return
+	if (tradesBusy) return quickTrades()
 	tradesBusy = true
 	try {
 		const r = await api('/trades')
+		r.trades = withKnown(r.trades)
 		// Una oferta nueva o cancelada, o una operación que cambió de estado, mueve el saldo
-		const sign = (trades, offers) => JSON.stringify([trades.map((t) => [t.id, t.status]), offers.map((o) => [o.offerUuid, o.usd, o.available])])
-		const moved = bk.tradesSeen && sign(r.trades, r.openOffers) !== sign(bk.trades, bk.openOffers)
+		const sign = JSON.stringify([r.trades.map((t) => [t.id, t.status]), r.openOffers.map((o) => [o.offerUuid, o.usd, o.available])])
+		const moved = bk.tradesSeen && sign !== tradesSign
+		tradesSign = sign
 		bk.tradesSeen = true
 		bk.trades = r.trades
 		bk.openOffers = r.openOffers
@@ -821,6 +875,8 @@ async function refreshDetail({ periodic = false } = {}) {
 		if (late.length) t.chat = [...t.chat, ...late].slice(-30)
 	} else t.chat = bk.chat ?? []
 	bk.detailKey = `${d.offer}:${d.order ?? ''}`
+	// Su ventana lee el estado antes que la lista: que «En curso» no siga con el de antes
+	if (!t.parts && !(t.status !== 'completed' && bk.released.has(bk.detailKey))) noteStatus(d.offer, d.order, t.status)
 	syncChatLive(t)
 	syncProofs(t)
 	// El refresco periódico no debe borrar lo que el usuario está escribiendo ni moverle el scroll:
@@ -1063,7 +1119,11 @@ function bindDetail(t) {
 		if (!chat) for (const b of body.querySelectorAll('[data-act]')) b.disabled = true
 		try {
 			const r = await api('/trade/action', { offer: t.offer, order: t.order, action, ...extra })
-			if (action === 'release') bk.released.set(`${t.offer}:${t.order ?? ''}`, Date.now())
+			if (action === 'release') {
+				bk.released.set(`${t.offer}:${t.order ?? ''}`, Date.now())
+				noteStatus(t.offer, t.order, 'completed')
+			}
+			if (action === 'paid') noteStatus(t.offer, t.order, 'paid')
 			if (r.message) toast(r.message)
 			// Entera otra vez: si la operación aún no cambió de estado, los botones vuelven a poder tocarse
 			if (!chat) bk.detailSig = null

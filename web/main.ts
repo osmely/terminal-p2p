@@ -35,7 +35,12 @@ const market = new Market({
 	// El histórico es público y lo guarda el servidor (/data/rates): aquí no se guarda nada
 	historyStore: { load: async () => [], append: async () => {} },
 })
-const broker = new Broker({ accounts, market, dryRun: false })
+const broker = new Broker({
+	accounts,
+	market,
+	dryRun: false,
+	onTrades: (detail) => document.dispatchEvent(new CustomEvent('tp:trades', { detail })),
+})
 try {
 	localStorage.removeItem('tp.history') // restos de la versión que guardaba precios en el navegador
 } catch {}
