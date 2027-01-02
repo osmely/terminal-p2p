@@ -3,7 +3,7 @@
 // Usa Request/Response estándar, así que también se prueba en Node.
 
 import { P2P_FEE } from '../qvapay/fees.ts'
-import type { SavedMethod, StockPortfolio } from '../qvapay/types.ts'
+import type { ChatMessage, SavedMethod, StockPortfolio } from '../qvapay/types.ts'
 import { logger } from '../log.ts'
 import { locale, tl } from '../i18n.ts'
 import { QvaPayError, type QvaPayClient } from '../qvapay/client.ts'
@@ -177,6 +177,38 @@ export function buyGreeting(via: string, usd: number, own?: unknown): string {
 const greet = (acc: Account, offer: string, order: string | null | undefined, text: string, urgent: Priority = false) => {
 	if (!chatSignOn()) return
 	void acc.client.sendChat(offer, signed(text).slice(0, 599), order ?? undefined, urgent).catch(() => {})
+}
+// El saludo a quien toma tu oferta va una sola vez por trato, aunque tengas el terminal abierto en varias pestañas o
+// aparatos o lo recargues (cada uno hace sus avisos por su cuenta). Dos frenos: lo que ya saludó este navegador
+// (tp.greeted: clave del aviso → hora) y el propio chat, que es lo único que comparten todos tus aparatos
+const GREETED_MS = 24 * 3_600_000
+// En una fija el chat puede traer lo hablado con quien la tomó antes: un saludo anterior a esta toma por más de esto es de otro trato
+const GREET_SAME_DEAL_MS = 15 * 60_000
+function claimGreeting(key: string): boolean {
+	try {
+		const now = Date.now()
+		const v = JSON.parse(store()?.getItem('tp.greeted') ?? '{}')
+		const kept = Object.fromEntries(Object.entries(v && typeof v === 'object' ? v : {}).filter(([, at]) => typeof at === 'number' && now - at < GREETED_MS))
+		if (key in kept) return false
+		store()?.setItem('tp.greeted', JSON.stringify({ ...kept, [key]: now }))
+	} catch {}
+	return true
+}
+export function alreadyGreeted(chat: ChatMessage[], me: string, t: Pick<Trade, 'order' | 'status' | 'updatedAt'>): boolean {
+	const since = !t.order && t.status === 'processing' && t.updatedAt ? Date.parse(t.updatedAt) - GREET_SAME_DEAL_MS : -Infinity
+	return chat.some((m) => m.peer_id === me && !!m.message?.includes(CHAT_SIGN) && !(Date.parse(m.created_at) < since))
+}
+async function greetTaker(acc: Account, key: string, t: Trade, text: string) {
+	if (!chatSignOn()) return
+	const run = async () => {
+		if (!claimGreeting(key)) return
+		// Si el chat no se puede leer no se saluda: mejor sin saludo que repetido
+		const chat = await acc.client.getChat(t.offerUuid, t.order ?? undefined, true)
+		if (!alreadyGreeted(chat, acc.me.uuid, t)) await acc.client.sendChat(t.offerUuid, signed(text).slice(0, 599), t.order ?? undefined)
+	}
+	// De una en una entre las pestañas de este navegador
+	const locks = (globalThis as { navigator?: { locks?: { request(name: string, fn: () => Promise<void>): Promise<void> } } }).navigator?.locks
+	await (locks ? locks.request('tp-greet', run) : run()).catch(() => {})
 }
 type Pay = { details: { name: string; value: string }[]; expiresAt: string | null; coinAmount: number }
 // code: el de QvaPay o el nuestro (p. ej. TP_ACCOUNT_RESTRICTED: tu cuenta tiene limitado el terminal)
@@ -537,12 +569,13 @@ export class Broker {
 		// Con la hora real (clock.js corrige un reloj adelantado): si no, «se acaba el plazo» salía tarde o nunca
 		const alerts = tradeAlerts(seen.last, trades, (globalThis as { nowMs?: () => number }).nowMs?.() ?? Date.now(), seen.sent, openOffers)
 		for (const a of alerts) seen.sent.add(a.key)
-		// Alguien tomó una oferta que publicaste desde aquí: tu saludo con la firma (una vez por trato: el aviso no se repite)
+		// Alguien tomó una oferta que publicaste desde aquí: tu saludo con la firma (una vez por trato, ver greetTaker)
 		const mine = new Set(myOffers())
 		for (const a of alerts) {
 			if (a.kind !== 'taken' || !mine.has(a.offer)) continue
 			const hello = takenGreeting(a.offer)
-			if (hello) greet(acc, a.offer, a.order, hello)
+			const t = trades.find((x) => x.offerUuid === a.offer && x.order === a.order)
+			if (hello && t) void greetTaker(acc, a.key, t, hello)
 		}
 		// Si un chat no se pudo leer, se conserva su resumen anterior para no avisar dos veces
 		const prevChat = new Map(seen.last?.trades.map((t) => [t.id, t.chat]))
