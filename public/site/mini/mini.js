@@ -6,8 +6,15 @@
 	const APP = location.hostname.includes('staging') ? 'https://app.staging.terminalp2p.com' : 'https://app.terminalp2p.com'
 	const q = new URLSearchParams(location.search)
 	const TG = q.has('tg')
-	// Las mejores de cada lado (sin las atípicas): el libro completo está en el terminal
-	const ROWS = 10
+	// Las mejores de cada lado (sin las atípicas): el libro completo está en el terminal. Con pocas caben los dos lados en
+	// la pantalla de un móvil; «Ver más ofertas» enseña las demás
+	const ROWS = 7
+	const ROWS_MORE = 20
+	const CARDS = 8
+	// Una oferta fija se toma entera: entra si su monto se separa esto, como mucho, de lo que se pide
+	const NEAR = 0.1
+	// Lo que QvaPay descuenta a quien compra (src/qvapay/fees.ts)
+	const FEE = 0.002
 	// Lo que dura el libro en la caché del servidor: leer más a menudo no traería nada nuevo
 	const EVERY_MS = 5000
 	const $ = (id) => document.getElementById(id)
@@ -42,22 +49,26 @@
 	// El mercado del enlace (?coin=, o el startapp de un enlace t.me/…?startapp=ETECSA), si no, el último que se miró
 	const asked = q.get('coin') ?? q.get('tgWebAppStartParam')
 	let coin = asked && /^[A-Z_]{2,20}$/.test(asked) ? asked : get('mini.coin', 'BANK_CUP')
-	let tab = get('mini.tab', 'book') === 'chart' ? 'chart' : 'book'
+	const TABS = ['buy', 'sell', 'book', 'chart']
+	// El bot de Telegram promete el libro; en QvaPay se viene a comprar o vender
+	let tab = get('mini.tab2', TG ? 'book' : 'buy')
+	if (!TABS.includes(tab)) tab = 'buy'
+	let amount = Number(get('mini.amt', '')) || 0
+	let more = false
+	let last = null
 	let days = Number(get('mini.days', 7)) || 7
 	let markets = []
 	let timer = null
 	let seq = 0
 	// Lo que se vio en la lectura anterior de cada lado (uuid → precio y USD), para iluminar lo que cambió
 	let seen = { ask: null, bid: null }
-	// Al abrir un mercado, el libro baja solo hasta el diferencial (donde están las mejores), como en el terminal
-	let toSpread = true
 
 	// Fuera de las apps de QvaPay y de Telegram (un navegador normal) se abre en otra pestaña
 	const open = (url) => (T ? T.openLink(url) : Q ? Q.openLink(url) : window.open(url, '_blank', 'noopener'))
 	const terminal = (hash = '') => open(`${APP}/?de=${TG ? 'bot-mini' : 'qvapay'}&coin=${encodeURIComponent(coin)}${hash}`)
 
 	function rows(levels, side) {
-		const list = levels.filter((l) => !l.outlier).slice(0, ROWS)
+		const list = levels.filter((l) => !l.outlier).slice(0, more ? ROWS_MORE : ROWS)
 		const before = seen[side]
 		seen[side] = new Map(list.map((l) => [l.uuid, `${l.price}/${l.usd}`]))
 		if (!list.length) return '<p class="empty">Sin ofertas ahora mismo.</p>'
@@ -74,26 +85,77 @@
 		return (side === 'ask' ? html.reverse() : html).join('')
 	}
 
+	// ── Comprar y vender ────────────────────────────────────────────────
+	const cents = (n) => Math.round(n * 100) / 100
+	const flex = (l) => l.kind === 'flexible'
+	const maxOf = (l) => (flex(l) ? Math.min(l.orderMax ?? l.usd, l.usd) : l.usd)
+	const minOf = (l) => (flex(l) ? Math.min(l.orderMin ?? 0, maxOf(l)) : l.usd)
+	const fits = (l) => !amount || (flex(l) ? amount >= minOf(l) && amount <= maxOf(l) : Math.abs(l.usd - amount) <= amount * NEAR)
+	const unitOf = () => markets.find((m) => m.tick === coin)?.unit ?? ''
+
+	function card(l, i, buying) {
+		const u = flex(l) ? amount : l.usd
+		const unit = esc(unitOf())
+		const total = fmtU(cents(u * l.price))
+		const sum = !u
+			? `De ${fmtU(minOf(l))} a ${fmtU(maxOf(l))} QUSD`
+			: buying
+				? `Pagas <b>${total} ${unit}</b> · recibes ${fmtU(cents(u - cents(u * FEE)))}`
+				: `Entregas ${fmtU(u)} · recibes <b>${total} ${unit}</b>`
+		const need = l.requirements && Object.keys(l.requirements).length ? (l.requirements.min_completed ? `Pide ${fmtU(l.requirements.min_completed)} ops` : 'Con requisitos') : ''
+		const who = [l.user && l.user !== '—' ? `@${l.user}` : '', l.rating ? `★ ${Number(l.rating).toFixed(1)}` : '', l.ops ? `${fmtU(l.ops)} ops` : '', l.bank, need].filter(Boolean).map(esc).join(' · ')
+		return `<button class="card" data-offer="${esc(l.uuid)}"${u && flex(l) ? ` data-usd="${u}"` : ''}><span class="pr">${fmtP(l.price)} <small>${unit}</small>${i ? '' : '<em>Mejor precio</em>'}</span><span class="do">${buying ? 'Comprar' : 'Vender'}</span><span class="sum">${sum}</span><span class="who">${who}</span></button>`
+	}
+
+	function renderTrade(d) {
+		const buying = tab === 'buy'
+		// Quien compra toma las de quienes venden, y al revés. Las de solo VIP quedan en el libro
+		const side = buying ? d.ask : d.bid
+		const all = side.levels.filter((l) => !l.outlier && !l.vipOnly)
+		const list = all.filter(fits).slice(0, CARDS)
+		$('tradeView').className = buying ? 'buy' : 'sell'
+		$('tradeTitle').textContent = amount ? `Para ${fmtU(amount)} QUSD` : 'Mejores ofertas'
+		$('rate2').textContent = fmtP(d.rate || null)
+		const html = !side.ready
+			? '<p class="empty">Cargando…</p>'
+			: list.length
+				? list.map((l, i) => card(l, i, buying)).join('')
+				: `<p class="empty">${all.length ? `Ninguna de las mejores admite ${fmtU(amount)} QUSD. Prueba con otra cantidad.` : 'Sin ofertas ahora mismo.'}</p>`
+		paint($('cards'), html)
+	}
+	// Solo si cambió: así no se pierde el foco ni parpadea
+	function paint(el, html) {
+		if (el.painted === html && el.childElementCount) return
+		el.painted = html
+		el.innerHTML = html
+	}
+
+	// Con el dedo puesto no se repinta: la oferta que se está tocando no puede cambiar de sitio
+	// Como mucho HOLD_MS: al salir a otra app, el móvil puede no avisar de que se levantó
+	const HOLD_MS = 3000
+	let down = 0
+	let late = null
 	function render(d) {
+		if (Date.now() - down < HOLD_MS) return void (late = d)
+		last = d
 		if (d.markets?.length && !markets.length) {
 			markets = d.markets
 			$('coin').innerHTML = markets.map((m) => `<option value="${esc(m.tick)}" ${m.tick === coin ? 'selected' : ''}>${esc(m.name)}</option>`).join('')
 		}
-		const unit = markets.find((m) => m.tick === coin)?.unit ?? ''
+		if (tab === 'buy' || tab === 'sell') return renderTrade(d)
+		const unit = unitOf()
 		const ask = d.ask.levels.find((l) => !l.outlier)
 		const bid = d.bid.levels.find((l) => !l.outlier)
 		$('bestAsk').textContent = fmtP(ask?.price)
 		$('bestBid').textContent = fmtP(bid?.price)
 		$('rate').textContent = d.rate ? `${fmtP(d.rate)}` : '—'
-		$('spread').textContent = ask && bid ? `${fmtP(ask.price - bid.price)} · ${ask.price >= bid.price ? '+' : '−'}${Math.abs((ask.price / bid.price - 1) * 100).toFixed(2)}%` : '—'
+		$('spread').textContent = ask && bid ? `${fmtP(cents(ask.price - bid.price) || ask.price - bid.price)} · ${ask.price >= bid.price ? '+' : '−'}${Math.abs((ask.price / bid.price - 1) * 100).toFixed(2)}%` : '—'
 		$('rate').title = unit ? `${unit} por USD` : ''
 		$('asks').innerHTML = d.ask.ready ? rows(d.ask.levels, 'ask') : '<p class="empty">Cargando…</p>'
 		$('bids').innerHTML = d.bid.ready ? rows(d.bid.levels, 'bid') : '<p class="empty">Cargando…</p>'
-		$('askN').textContent = `las ${ROWS} mejores de cada lado`
-		if (toSpread && d.ask.ready && d.bid.ready && tab === 'book') {
-			toSpread = false
-			$('spread').scrollIntoView({ block: 'center' })
-		}
+		const most = Math.max(...[d.ask, d.bid].map((x) => x.levels.filter((l) => !l.outlier).length))
+		$('more').hidden = most <= ROWS
+		$('more').textContent = more ? 'Ver menos' : 'Ver más ofertas'
 	}
 
 	async function load() {
@@ -110,6 +172,7 @@
 			if (!d.ask.ready || !d.bid.ready) wait = 2000
 		} catch (e) {
 			if (my !== seq) return
+			if (!$('cards').querySelector('.card')) paint($('cards'), `<p class="empty">${esc(e.message)}</p>`)
 			if (!$('asks').querySelector('.row')) $('asks').innerHTML = $('bids').innerHTML = `<p class="empty">${esc(e.message)}</p>`
 			wait = 5000
 		}
@@ -120,7 +183,9 @@
 		coin = $('coin').value
 		set('mini.coin', coin)
 		seen = { ask: null, bid: null }
-		toSpread = true
+		last = late = null
+		paint($('cards'), '<p class="empty">Cargando…</p>')
+		$('rate2').textContent = '—'
 		$('asks').innerHTML = $('bids').innerHTML = '<p class="empty">Cargando…</p>'
 		load()
 		if (tab === 'chart') loadChart()
@@ -129,17 +194,56 @@
 	// ── Libro o gráfico ─────────────────────────────────────────────────
 	function showTab(t) {
 		tab = t
-		set('mini.tab', t)
-		for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === t)
-		$('bookView').hidden = t !== 'book'
-		if (t === 'book') {
-			toSpread = !$('asks').querySelector('.row')
-			if (!toSpread) $('spread').scrollIntoView({ block: 'center' })
+		set('mini.tab2', t)
+		for (const b of document.querySelectorAll('[data-tab]')) {
+			b.classList.toggle('on', b.dataset.tab === t)
+			b.setAttribute('aria-selected', b.dataset.tab === t)
 		}
+		$('bookView').hidden = t !== 'book'
+		$('tradeView').hidden = t !== 'buy' && t !== 'sell'
+		$('stats').hidden = t === 'buy' || t === 'sell'
 		$('chartView').hidden = t !== 'chart'
+		if (last) render(last)
 		if (t === 'chart') loadChart()
 	}
 	for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab)
+	$('more').onclick = () => {
+		more = !more
+		// Lo que se despliega no es nuevo: que no se ilumine
+		seen = { ask: null, bid: null }
+		if (last) render(last)
+	}
+	function setAmount(n, typed) {
+		amount = n
+		set('mini.amt', n ? String(n) : '')
+		if (!typed) $('amt').value = n ? String(n) : ''
+		for (const c of document.querySelectorAll('[data-amt]')) c.classList.toggle('on', Number(c.dataset.amt) === amount)
+		if (last) render(last)
+	}
+	// La coma también vale de decimal («12,5»)
+	$('amt').addEventListener('input', () => {
+		const n = Number($('amt').value.trim().replace(',', '.'))
+		setAmount(Number.isFinite(n) && n > 0 ? cents(n) : 0, true)
+	})
+	$('amt').addEventListener('keydown', (e) => e.key === 'Enter' && $('amt').blur())
+	$('chips').addEventListener('click', (e) => {
+		const c = e.target.closest('[data-amt]')
+		if (c) setAmount(Number(c.dataset.amt) || 0)
+	})
+	addEventListener('pointerdown', (e) => e.target.closest?.('[data-offer]') && (down = Date.now()), true)
+	for (const ev of ['pointerup', 'pointercancel'])
+		addEventListener(
+			ev,
+			() =>
+				// Después del clic, que llega justo detrás
+				setTimeout(() => {
+					down = 0
+					const d = late
+					late = null
+					if (d) render(d)
+				}, 50),
+			true,
+		)
 	for (const b of document.querySelectorAll('[data-days]'))
 		b.onclick = () => {
 			days = Number(b.dataset.days)
@@ -184,7 +288,8 @@
 				chart = LightweightCharts.createChart($('chart'), {
 					autoSize: true,
 					localization: { locale: 'es', priceFormatter: (p) => fmtP(p) },
-					timeScale: { timeVisible: true, secondsVisible: false },
+					// Sin el mínimo de medio píxel por punto: 7 días son 1,008 y en un móvil se veían solo los últimos
+					timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: 0.01 },
 					handleScroll: false,
 					handleScale: false,
 				})
@@ -210,7 +315,7 @@
 	}
 	document.addEventListener('click', (e) => {
 		const row = e.target.closest('[data-offer]')
-		if (row) terminal(`#p2p/${row.dataset.offer}`)
+		if (row) terminal(`#p2p/${row.dataset.offer}${row.dataset.usd ? `/${row.dataset.usd}` : ''}`)
 	})
 	$('go').addEventListener('click', () => terminal())
 	document.addEventListener('visibilitychange', () => !document.hidden && load())
@@ -274,6 +379,7 @@
 	else if (Q) withQvaPay()
 	else window.addEventListener('qvapay:ready', withQvaPay, { once: true })
 
+	setAmount(amount)
 	showTab(tab)
 	load()
 })()

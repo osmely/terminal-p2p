@@ -31,7 +31,7 @@
 		section.bid { margin-top: 8px; }
 		h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 2px 6px; display: flex; justify-content: space-between; }
 		.rows { border-radius: 12px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
-		.row, .cols { display: grid; grid-template-columns: 1.15fr .75fr .85fr 1.1fr; gap: 6px; align-items: center; padding: 10px 12px; }
+		.row, .cols { display: grid; grid-template-columns: 1.15fr .75fr .85fr 1.1fr; gap: 6px; align-items: center; padding: 7px 12px; }
 		.row { position: relative; border-top: 1px solid var(--line); width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 		.row > span { position: relative; }
 		.cols { padding: 0 12px 6px; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -59,6 +59,30 @@
 		.spread b { color: var(--text); font: 700 13px var(--mono); letter-spacing: 0; }
 		.row.new { animation: flash 1.6s ease-out; }
 		@keyframes flash { 0% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
+		/* Comprar y vender: cuánto, y las mejores ofertas que lo admiten */
+		.ask-amt { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+		.ask-amt:focus-within { border-color: var(--accent); }
+		.ask-amt input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: 700 18px var(--mono); }
+		.ask-amt input::placeholder { color: var(--muted); font: 500 15px system-ui, sans-serif; }
+		.ask-amt b { color: var(--muted); font-size: 13px; }
+		.chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
+		.chip { height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 600 13px system-ui, sans-serif; cursor: pointer; }
+		.chip.on { border-color: var(--accent); color: var(--accent); }
+		.now { display: flex; justify-content: space-between; margin: 14px 2px 8px; color: var(--muted); font-size: 13px; }
+		.now b { color: var(--text); font-family: var(--mono); }
+		.cards { display: flex; flex-direction: column; gap: 8px; }
+		.card { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; align-items: center; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+		.card:active { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+		.card .pr { font: 700 18px var(--mono); }
+		.card .pr small { color: var(--muted); font: 500 12px system-ui, sans-serif; }
+		.card .do { grid-row: 1 / span 3; grid-column: 2; padding: 10px 14px; border-radius: 9px; color: #fff; font-weight: 700; font-size: 14px; }
+		.buy .do { background: #0d8a61; } .sell .do { background: #cf3049; }
+		.card .sum { font-size: 13px; }
+		.card .who { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+		.card em { font-style: normal; color: var(--accent); font: 600 12px system-ui, sans-serif; margin-left: 6px; white-space: nowrap; }
+		.more { display: block; width: 100%; height: 40px; margin-top: 10px; border: 0; background: none; color: var(--accent); font: 600 14px system-ui, sans-serif; cursor: pointer; }
+		button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		@media (prefers-reduced-motion: reduce) { .row.new { animation: none; } }
 		.about { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 16px 2px 0; }
 		.about b { color: var(--text); }
 		.about ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
@@ -69,31 +93,31 @@
 <body>
 	<header>
 		<select id="coin" aria-label="Mercado"></select>
-		<div class="tabs" role="tablist"><button class="tab" data-tab="book" role="tab">Libro</button><button class="tab" data-tab="chart" role="tab">Gráfico</button></div>
-		<div class="stats">
+		<div class="tabs" role="tablist"><button class="tab" data-tab="buy" role="tab">Comprar</button><button class="tab" data-tab="sell" role="tab">Vender</button><button class="tab" data-tab="book" role="tab">Libro</button><button class="tab" data-tab="chart" role="tab">Gráfico</button></div>
+		<div class="stats" id="stats" hidden>
 			<div class="stat"><span>Mejor venta</span><b class="ask" id="bestAsk">—</b></div>
 			<div class="stat"><span>Mejor compra</span><b class="bid" id="bestBid">—</b></div>
 			<div class="stat"><span>Tasa QvaPay</span><b id="rate">—</b></div>
 		</div>
 	</header>
-	<div id="bookView">
+	<div id="tradeView" hidden>
+		<label class="ask-amt"><input id="amt" inputmode="decimal" autocomplete="off" maxlength="9" placeholder="¿Cuántos QUSD?" aria-label="Cantidad de QUSD" /><b>QUSD</b></label>
+		<div class="chips" id="chips"><button class="chip" data-amt="10">10</button><button class="chip" data-amt="20">20</button><button class="chip" data-amt="50">50</button><button class="chip" data-amt="100">100</button><button class="chip" data-amt="">Todas</button></div>
+		<p class="now"><span id="tradeTitle"></span><span>Tasa QvaPay <b id="rate2">—</b></span></p>
+		<div class="cards" id="cards"><p class="empty">Cargando…</p></div>
+	</div>
+	<div id="bookView" hidden>
 	<section class="ask"><h2><span>Venden USD</span><span id="askN"></span></h2><div class="cols"><span>Precio</span><span>USD</span><span>Acumulado</span><span>Oferta</span></div><div class="rows" id="asks"><p class="empty">Cargando…</p></div></section>
 	<p class="spread"><span>DIFERENCIAL</span><b id="spread">—</b></p>
 	<section class="bid"><div class="rows" id="bids"><p class="empty">Cargando…</p></div></section>
+	<button class="more" id="more">Ver más ofertas</button>
 	</div>
 	<div id="chartView" hidden>
 		<div class="ranges"><button class="range" data-days="7">7 días</button><button class="range" data-days="30">30 días</button><button class="range" data-days="365">1 año</button></div>
 		<div class="chart" id="chart"></div>
-		<p class="legend"><span class="ask">— venta</span> <span class="bid">— compra</span> · tasa de lo que se completó en el P2P, en tu hora</p>
+		<p class="legend"><span class="ask">— venta</span> <span class="bid">— compra</span> · tasa de lo que se completó en el P2P, en hora de Cuba</p>
 	</div>
-	<div class="about">
-		<p><b>MiniApp de Terminal P2P</b>, la plataforma para entender y manejar el P2P de QvaPay como un trader profesional.</p>
-		<ul>
-			<li>Libro en vivo del P2P de QvaPay desde Terminal P2P.</li>
-			<li>Toca una oferta para tomarla en Terminal P2P, en tu navegador.</li>
-			<li>Para operar con más opciones, pulsa «Operar en Terminal P2P».</li>
-		</ul>
-	</div>
+	<p class="about">Al tocar una oferta se abre en Terminal P2P, en tu navegador. Allí la confirmas con tu cuenta de QvaPay.</p>
 	<button class="go" id="go">Operar en Terminal P2P</button>
 	<script src="mini.js"></script>
 </body>

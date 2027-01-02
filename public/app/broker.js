@@ -3456,13 +3456,13 @@ function bindBroker() {
 		})
 }
 
-// Enlace directo a una oferta: app.terminalp2p.com/#p2p/<uuid>
-const OFFER_LINK = /^#p2p\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+// Enlace directo a una oferta: app.terminalp2p.com/#p2p/<uuid>, y con /<QUSD> detrás el monto de una por rango (mini app)
+const OFFER_LINK = /^#p2p\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(\d{1,7}(?:\.\d{1,2})?))?$/i
 function openOfferLink() {
 	const m = OFFER_LINK.exec(location.hash)
 	if (!m) return
 	history.replaceState(null, '', location.pathname + location.search) // que recargar no la vuelva a abrir
-	showTakeOfferById(m[1].toLowerCase())
+	showTakeOfferById(m[1].toLowerCase(), Number(m[2]) || undefined)
 }
 window.addEventListener('hashchange', openOfferLink)
 
